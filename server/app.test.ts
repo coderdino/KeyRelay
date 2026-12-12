@@ -118,11 +118,14 @@ describe('one-time shares', () => {
     const results = await Promise.all([reveal(body.path), reveal(body.path)]);
     expect(results.map(result => result.status).sort()).toEqual([200, 410]);
     expect(results.find(result => result.status === 200)?.body).toEqual({ name: secret.name, value: secret.value });
+    expect(results.find(result => result.status === 200)?.headers).toMatchObject({
+      'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+    });
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toEqual([]);
     expect(overview.body.logs).toMatchObject([{ action: 'Share viewed', subject: secret.name }]);
-    await status(body.path).expect(410);
-    await reveal(body.path).expect(410);
+    await status(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
+    await reveal(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
   });
 
   it('refuses expired, revoked, and superseded shares without disclosing the value', async () => {
@@ -131,19 +134,35 @@ describe('one-time shares', () => {
     await add(agent);
     const expired = await makeShare(agent).expect(201);
     time = expired.body.expiresAt;
-    await status(expired.body.path).expect(410);
-    await reveal(expired.body.path).expect(410);
+    await status(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
+    await reveal(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
+    vault.cleanup(time);
+    await status(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
     const active = await makeShare(agent).expect(201);
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toHaveLength(1);
     const revoke = '/api/vault/shares/' + overview.body.shares[0].id;
     await other.agent.delete(revoke).expect(404);
     await agent.delete(revoke).expect(204);
-    await status(active.body.path).expect(410);
-    await reveal(active.body.path).expect(410);
+    await status(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
+    await reveal(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
     const superseded = await makeShare(agent).expect(201);
     await agent.put('/api/vault/secrets/' + secret.name).send({ ...secret, value: 'replacement test value' }).expect(200);
-    await reveal(superseded.body.path).expect(410);
+    await reveal(superseded.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
+
+    const deleted = await makeShare(agent).expect(201);
+    await agent.delete('/api/vault/secrets/' + secret.name).expect(204);
+    await status(deleted.body.path).expect(410).expect(({ body }) => {
+      expect(body).toEqual({ code: 'revoked', error: expect.any(String) });
+      expect(JSON.stringify(body)).not.toContain(secret.name);
+      expect(JSON.stringify(body)).not.toContain(secret.value);
+    });
+    time += LIMITS.historyDays * DAY;
+    vault.cleanup(time);
+    const forgotten = await status(deleted.body.path).expect(404);
+    const unknown = await status('/s/krl_' + '0'.repeat(43)).expect(404);
+    expect(forgotten.body).toEqual(unknown.body);
+    expect(unknown.body.code).toBe('not_found');
   });
 });
 

@@ -32,6 +32,24 @@ vault.cleanup(Date.now());
 setInterval(() => vault.cleanup(Date.now()), 60_000).unref();
 const app = createApp(vault, { secureCookies, trustProxy, dev });
 const http = createHttpServer(app);
+const shareRoute = /^\/s(?:\/[^/]+)?\/?$/;
+const shareTitle = 'Private one-time share · KeyRelay';
+const shareDescription = 'Someone shared a secret with you. Open the link to reveal it once, before it expires. No account needed.';
+const sharePage = (html: string) => html
+  .replace(/<title>[^<]*<\/title>/, '<title>' + shareTitle + '</title>')
+  .replace(/<meta name="description"[^>]*>/, '<meta name="description" content="' + shareDescription + '" />')
+  .replace('<head>', `<head>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="KeyRelay" />
+    <meta property="og:title" content="${shareTitle}" />
+    <meta property="og:description" content="${shareDescription}" />
+    <meta name="twitter:card" content="summary" />`)
+  .replace('<body>', '<body><noscript><h1>Private one-time share</h1><p>Enable JavaScript and reopen this link in your browser to reveal the secret. It has not been opened by this page.</p></noscript>');
+
+app.use(shareRoute, (_req, res, next) => {
+  res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+  next();
+});
 
 if (dev) {
   const { createServer, normalizePath } = await import('vite');
@@ -49,9 +67,15 @@ if (dev) {
     },
     appType: 'spa',
   });
+  app.get(shareRoute, async (req, res) => {
+    const html = sharePage(readFileSync(resolve('index.html'), 'utf8'));
+    res.type('html').send(await vite.transformIndexHtml(req.originalUrl, html));
+  });
   app.use(vite.middlewares);
 } else {
   const webRoot = resolve('dist/web');
+  const html = sharePage(readFileSync(resolve(webRoot, 'index.html'), 'utf8'));
+  app.get(shareRoute, (_req, res) => res.type('html').send(html));
   app.use(express.static(webRoot, { index: false }));
   app.get('/{*page}', (_req, res) => {
     res.set('Cache-Control', 'no-store').sendFile(resolve(webRoot, 'index.html'));
