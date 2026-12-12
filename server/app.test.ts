@@ -72,6 +72,10 @@ describe('accounts and vault', () => {
     await agent.post('/api/vault/secrets').send({ name: 'MULTILINE', value: multiline }).expect(201);
     await agent.post('/api/vault/secrets').send({ name: 'LITERAL', value: literal }).expect(201);
     await request(app).get(single).expect(401);
+    await request(app).get(single).set('Authorization', bearer('kr_live_' + 'A'.repeat(43)))
+      .expect(401, { error: 'A valid Bearer master key is required.' });
+    await request(app).get('/api/v1/secrets/stripe_key').set('Authorization', bearer(key))
+      .expect(404, { error: 'Secret not found.' });
     const value = { name: secret.name, value: secret.value };
     const one = await request(app).get(single).set('Authorization', bearer(key)).expect(200, value);
     expect(one.headers['cache-control']).toBe('no-store');
@@ -85,6 +89,18 @@ describe('accounts and vault', () => {
     const rotated = await agent.post('/api/vault/master-key/rotate').send({}).expect(200);
     await request(app).get(single).set('Authorization', bearer(key)).expect(401);
     await request(app).get(single).set('Authorization', bearer(rotated.body.masterKey)).expect(200, value);
+  });
+
+  it('points to the lossless JSON endpoint when a value prevents a dotenv export', async () => {
+    const { agent, key } = await signup();
+    await add(agent);
+    const value = `contains ' " and \``;
+    await agent.post('/api/vault/secrets').send({ name: 'COMPLEX', value }).expect(201);
+    await request(app).get('/api/v1/export.env').set('Authorization', bearer(key))
+      .expect('Cache-Control', 'no-store')
+      .expect(422, { error: 'Cannot safely export COMPLEX as dotenv. Fetch the original value with GET /api/v1/secrets/COMPLEX instead.' });
+    await request(app).get('/api/v1/secrets/COMPLEX').set('Authorization', bearer(key))
+      .expect(200, { name: 'COMPLEX', value });
   });
 });
 
