@@ -191,8 +191,8 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
         </section>}
         {tab === 'activity' && <section className="card section-card">
-          <div className="section-heading"><div className="feature-icon"><Activity size={21} /></div><div><h2>Access history</h2><p>The latest {data.limits.historyEntries} successful API reads, exports, and share reveals from the last {data.limits.historyDays} days.</p></div></div>
-          {data.logs.length === 0 ? <div className="empty"><Activity size={26} /><h3>No access events yet</h3><p>API fetches and share views will show here.</p></div> :
+          <div className="section-heading"><div className="feature-icon"><Activity size={21} /></div><div><h2>Access history</h2><p>The latest {data.limits.historyEntries} vault reveals, API reads, exports, share events, and key rotations from the last {data.limits.historyDays} days.</p></div></div>
+          {data.logs.length === 0 ? <div className="empty"><Activity size={26} /><h3>No access events yet</h3><p>Vault reveals, API fetches, share events, and key rotations will show here.</p></div> :
             <ul className="entries">{data.logs.map((entry, index) => <li key={index}><div className="entry-text"><strong>{entry.action}</strong><small>{entry.subject}</small></div><time dateTime={new Date(entry.occurredAt).toISOString()}>{localTime(entry.occurredAt)}</time></li>)}</ul>}
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
         </section>}
@@ -233,7 +233,7 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
       {dialog.kind === 'revoke' && <Form action="Revoke link" danger onSubmit={() => mutate('/vault/shares/' + dialog.share.id, 'DELETE')}><p>This link to <code>{dialog.share.name}</code> will stop working immediately.</p></Form>}
       {dialog.kind === 'rotate' && <Form action="Rotate key" danger onSubmit={async () => {
         const result = await api<{ masterKey: string }>('/vault/master-key/rotate', 'POST', {});
-        close(); setMasterKey(result.masterKey);
+        close(); setMasterKey(result.masterKey); await refresh();
       }}><p>The current key will stop working as soon as it’s rotated. Update any apps that use it with the new key.</p></Form>}
     </Modal>}
   </div>;

@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync } from 'node:fs';
 import { DAY, LIMITS } from './constants.js';
 
 export const token = (prefix: string) => prefix + randomBytes(32).toString('base64url');
@@ -11,6 +12,11 @@ export function createVault(path: string, key: Buffer) {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('secure_delete = ON');
+  if (path !== ':memory:') {
+    for (const file of [path, path + '-wal', path + '-shm']) {
+      if (existsSync(file)) chmodSync(file, 0o600);
+    }
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE,
