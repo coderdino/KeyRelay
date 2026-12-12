@@ -23,7 +23,7 @@ export function Landing({ authenticate }: { authenticate: (mode: 'signup' | 'log
         <div className="illustration" aria-hidden="true">
           <div className="terminal">
             <div className="terminal-head"><i /><i /><i /><span>keyrelay — terminal</span></div>
-            <div className="terminal-body"><p><b>$</b> curl /api/v1/secrets/STRIPE_KEY \<br />&nbsp;&nbsp;&nbsp; -H <strong>"Authorization: Bearer $KEYRELAY_KEY"</strong></p>
+            <div className="terminal-body"><p><b>$</b> export KEYRELAY_KEY='your-master-key'<br /><b>$</b> curl /api/v1/secrets/STRIPE_KEY \<br />&nbsp;&nbsp;&nbsp; -H <strong>"Authorization: Bearer $KEYRELAY_KEY"</strong></p>
               <p className="terminal-result">{'{'}<br />&nbsp; "name": <strong>"STRIPE_KEY"</strong>,<br />&nbsp; "value": <strong>"sk_test_••••••••"</strong><br />{'}'}</p>
               <div className="terminal-status"><span /> 200 OK <small>One vault. One API.</small></div>
             </div>

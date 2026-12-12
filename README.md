@@ -34,6 +34,13 @@ Each endpoint expects `Authorization: Bearer <master key>`. Responses aren’t c
 - `404`: Check the secret name (including case) against the vault.
 - `422` (dotenv export only): The response names the secret that cannot round-trip. No partial dotenv file is returned. Use one of the JSON endpoints to retrieve the original values.
 
+After saving a secret, the vault shows copyable examples with its real name and your KeyRelay URL. Set these variables in a trusted shell to try the examples below:
+
+```sh
+export KEYRELAY_URL='http://localhost:3000'
+export KEYRELAY_KEY='paste-your-master-key-here'
+```
+
 ### cURL
 
 Use curl 7.76+ so HTTP errors exit nonzero without discarding KeyRelay’s error body.
@@ -46,7 +53,7 @@ curl --fail-with-body --silent --show-error \
 
 ### Node.js
 
-Save as an `.mjs` file and run it with Node.js 20.19+.
+Save this as `fetch.mjs` and run `node fetch.mjs` (Node.js 20.19+) in the same shell:
 
 ```js
 const response = await fetch(process.env.KEYRELAY_URL + "/api/v1/secrets/STRIPE_KEY", {
@@ -57,6 +64,7 @@ if (!response.ok) {
   throw new Error("KeyRelay HTTP " + response.status + ": " + (error?.error ?? response.statusText));
 }
 const { value } = await response.json();
+console.log(value);
 ```
 
 ### Python
