@@ -33,31 +33,56 @@ function Auth({ mode, switchMode, close, signedIn }: {
   </Modal>;
 }
 
+const shareHeadings = {
+  checking: 'Checking share link…',
+  active: 'A secret was shared with you',
+  expired: 'Share link expired',
+  viewed: 'Secret already revealed',
+  revoked: 'Share link revoked',
+  not_found: 'Share link not found',
+  unavailable: 'Share unavailable',
+  error: 'Could not check share',
+};
+const invalidShare = 'Check the full link or ask the sender for a new one.';
+
+function shareFailure(issue: unknown) {
+  if (issue instanceof ApiError) {
+    if (issue.status === 404) return 'not_found';
+    if (issue.status === 410) {
+      if (issue.code === 'expired' || issue.code === 'viewed' || issue.code === 'revoked') return issue.code;
+      return 'unavailable';
+    }
+  }
+  return 'error';
+}
+
 function SharePage({ token }: { token: string }) {
   const [result, setResult] = useState<{ name: string; value: string }>();
-  const [error, setError] = useState('');
-  const [status, setStatus] = useState<'checking' | 'active' | 'unavailable' | 'error'>('checking');
+  const [error, setError] = useState(token ? '' : invalidShare);
+  const [status, setStatus] = useState<keyof typeof shareHeadings>(token ? 'checking' : 'not_found');
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const sharePath = '/public/shares/' + encodeURIComponent(token);
   useEffect(() => {
+    if (!token) return;
     let current = true;
     api<void>(sharePath).then(() => {
       if (current) setStatus('active');
     }).catch(issue => {
       if (!current) return;
-      setStatus(issue instanceof ApiError && issue.status === 410 ? 'unavailable' : 'error');
+      setStatus(shareFailure(issue));
       setError(errorMessage(issue));
     });
     return () => { current = false; };
-  }, [sharePath, attempt]);
+  }, [token, sharePath, attempt]);
   async function reveal() {
     setBusy(true);
     setError('');
     try {
       setResult(await api(sharePath + '/reveal', 'POST', {}));
     } catch (issue) {
-      if (issue instanceof ApiError && issue.status === 410) setStatus('unavailable');
+      const failure = shareFailure(issue);
+      if (failure !== 'error') setStatus(failure);
       setError(errorMessage(issue));
     } finally { setBusy(false); }
   }
@@ -66,17 +91,17 @@ function SharePage({ token }: { token: string }) {
     <div className="card share-card">
       <div className="feature-icon"><ShieldCheck size={25} /></div>
       <span className="kicker">PRIVATE, ONE-TIME SHARE</span>
-      <h1>{result ? 'Secret revealed' : { checking: 'Checking share link…', active: 'A secret was shared with you', unavailable: 'Share unavailable', error: 'Could not check share' }[status]}</h1>
+      <h1>{result ? 'Secret revealed' : shareHeadings[status]}</h1>
       <Notice>{error}</Notice>
       {status === 'error' && <button type="button" className="button secondary" onClick={() => {
         setStatus('checking'); setError(''); setAttempt(value => value + 1);
       }}>Retry</button>}
       {result ? <>
-        <p>This link is now burned. Copy the value before closing or refreshing this page.</p>
+        <p>This link can’t be used again. Copy the value before closing or refreshing this page.</p>
         <div className="recipient-value">{result.name}<pre tabIndex={0}>{result.value}</pre></div>
         <CopyButton value={result.value} label="Copy secret" />
       </> : status === 'active' && <>
-        <p>This link works only once. Make sure you’re ready to save the secret somewhere private before opening it.</p>
+        <p>No account needed. Revealing the secret uses up this link, so be ready to save the value somewhere private.</p>
         <button type="button" className="button primary" onClick={reveal} disabled={busy}><Eye size={18} /> {busy ? 'Revealing…' : 'Reveal secret'}</button>
       </>}
     </div>
@@ -112,7 +137,20 @@ function Workspace() {
   </>;
 }
 
+function ShareLink({ legacyToken }: { legacyToken?: string }) {
+  const [fragment, setFragment] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    if (legacyToken) return;
+    const update = () => setFragment(window.location.hash.slice(1));
+    window.addEventListener('hashchange', update);
+    update();
+    return () => window.removeEventListener('hashchange', update);
+  }, [legacyToken]);
+  const token = legacyToken ?? fragment;
+  return <SharePage key={token} token={/^krl_[A-Za-z0-9_-]{43}$/.test(token) ? token : ''} />;
+}
+
 export function App() {
-  const share = /^\/s\/([^/]+)\/?$/.exec(window.location.pathname);
-  return share ? <SharePage token={share[1]} /> : <Workspace />;
+  const share = /^\/s(?:\/([^/]+))?\/?$/.exec(window.location.pathname);
+  return share ? <ShareLink legacyToken={share[1]} /> : <Workspace />;
 }

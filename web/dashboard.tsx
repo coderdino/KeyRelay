@@ -149,7 +149,10 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
       {dialog.kind === 'view' && <><p><code>{dialog.secret.name}</code></p><pre tabIndex={0}>{dialog.secret.value}</pre><CopyButton value={dialog.secret.value} label="Copy secret" /></>}
       {dialog.kind === 'share' && <Form action="Create share link" onSubmit={async form => {
         const result = await api<{ path: string; expiresAt: number }>('/vault/shares', 'POST', { name: dialog.name, ttl: form.get('ttl') });
-        setDialog({ kind: 'ready', url: new URL(result.path, window.location.origin).href, expiresAt: result.expiresAt });
+        const url = new URL(result.path, window.location.origin);
+        url.hash = url.pathname.slice('/s/'.length);
+        url.pathname = '/s/';
+        setDialog({ kind: 'ready', url: url.href, expiresAt: result.expiresAt });
         await refresh();
       }}><p>Share <code>{dialog.name}</code>. Anyone with the link can reveal the value once before it expires.</p><label>Expires after<select name="ttl" defaultValue="1h"><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="24h">24 hours</option><option value="7d">7 days</option></select></label></Form>}
       {dialog.kind === 'ready' && <><p>Send this link privately. It works once and expires {localTime(dialog.expiresAt)}. Copy it now; it won’t be shown again.</p><input className="share-url" value={dialog.url} readOnly aria-label="One-time share URL" onFocus={event => event.target.select()} /><div className="modal-actions"><CopyButton value={dialog.url} label="Copy link" /><button className="button primary" onClick={close}>Done <ArrowRight size={16} /></button></div></>}

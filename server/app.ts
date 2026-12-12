@@ -11,10 +11,14 @@ import { digest, token, type Vault } from './vault.js';
 type Account = { id: number; email: string; password_hash: string };
 type Secret = { id: number; name: string; encrypted: string; note: string; updated_at: number };
 const sessionDays = 7;
-const unavailable = 'This share has expired, been revoked, or already been opened.';
+const shareErrors = {
+  expired: 'Ask the sender to create a fresh link.',
+  viewed: 'A one-time link can’t show the secret again. Ask the sender for a new link if you still need it.',
+  revoked: 'This link was disabled. Ask the sender for a new link if you still need it.',
+} as const;
 
 class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
 function body(req: Request): Record<string, unknown> {
@@ -166,6 +170,14 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     const item = findSecret(owner, req.params.name);
     res.json({ name: item.name, value: open(item.encrypted, owner, item.name), note: item.note });
   });
+  const revokeSecretShares = (secretId: number, timestamp: number) => {
+    db.prepare(`
+      INSERT INTO share_outcomes (hash, reason, closed_at)
+      SELECT hash, CASE WHEN expires_at <= ? THEN 'expired' ELSE 'revoked' END, min(expires_at, ?)
+      FROM shares WHERE secret_id = ?
+    `).run(timestamp, timestamp, secretId);
+    db.prepare('DELETE FROM shares WHERE secret_id = ?').run(secretId);
+  };
   app.put('/api/vault/secrets/:name', (req, res) => {
     const owner = sessionAccount(req).id;
     const { name, value, note } = secretInput(req);
@@ -176,15 +188,18 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
         throw new HttpError(409, 'A secret with this name already exists.');
       }
       if (name !== item.name || value !== open(item.encrypted, owner, item.name)) {
-        db.prepare('DELETE FROM shares WHERE secret_id = ?').run(item.id);
+        revokeSecretShares(item.id, now());
       }
     }).immediate();
     res.json({ name });
   });
   app.delete('/api/vault/secrets/:name', (req, res) => {
-    if (!db.prepare('DELETE FROM secrets WHERE owner = ? AND name = ?').run(sessionAccount(req).id, req.params.name).changes) {
-      throw new HttpError(404, 'Secret not found.');
-    }
+    const owner = sessionAccount(req).id;
+    db.transaction(() => {
+      const item = findSecret(owner, req.params.name);
+      revokeSecretShares(item.id, now());
+      db.prepare('DELETE FROM secrets WHERE id = ?').run(item.id);
+    }).immediate();
     res.sendStatus(204);
   });
   app.post('/api/vault/shares', (req, res) => {
@@ -208,28 +223,51 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     res.status(201).json({ path: '/s/' + shareToken, expiresAt });
   });
   app.delete('/api/vault/shares/:id', (req, res) => {
-    const result = db.prepare('DELETE FROM shares WHERE id = ? AND secret_id IN (SELECT id FROM secrets WHERE owner = ?)')
-      .run(req.params.id, sessionAccount(req).id);
-    if (!result.changes) throw new HttpError(404, 'Share not found.');
+    const owner = sessionAccount(req).id;
+    db.transaction(() => {
+      const timestamp = now();
+      const result = db.prepare(`
+        INSERT INTO share_outcomes (hash, reason, closed_at)
+        SELECT shares.hash, 'revoked', ? FROM shares JOIN secrets ON shares.secret_id = secrets.id
+        WHERE shares.id = ? AND owner = ? AND expires_at > ?
+      `).run(timestamp, req.params.id, owner, timestamp);
+      if (!result.changes) throw new HttpError(404, 'Share not found.');
+      db.prepare('DELETE FROM shares WHERE id = ?').run(req.params.id);
+    }).immediate();
     res.sendStatus(204);
   });
+  const unavailableShare = (hash: string, timestamp: number) => {
+    const oldest = timestamp - LIMITS.historyDays * DAY;
+    const outcome = db.prepare(`
+      SELECT 'expired' AS reason FROM shares WHERE hash = ? AND expires_at > ? AND expires_at <= ?
+      UNION ALL
+      SELECT reason FROM share_outcomes WHERE hash = ? AND closed_at > ?
+    `).get(hash, oldest, timestamp, hash, oldest) as { reason: keyof typeof shareErrors } | undefined;
+    return outcome ? new HttpError(410, shareErrors[outcome.reason], outcome.reason) :
+      new HttpError(404, 'Check the full link or ask the sender for a new one.', 'not_found');
+  };
   app.get('/api/public/shares/:token', (req, res) => {
+    const hash = digest(req.params.token);
+    const timestamp = now();
     const active = db.prepare('SELECT 1 FROM shares WHERE hash = ? AND expires_at > ?')
-      .get(digest(req.params.token), now());
-    if (!active) throw new HttpError(410, unavailable);
+      .get(hash, timestamp);
+    if (!active) throw unavailableShare(hash, timestamp);
     res.sendStatus(204);
   });
   app.post('/api/public/shares/:token/reveal', (req, res) => {
     body(req);
+    const hash = digest(req.params.token);
     const reveal = db.transaction(() => {
+      const timestamp = now();
       const entry = db.prepare(`
         SELECT shares.id, owner, name, encrypted FROM shares JOIN secrets ON secrets.id = shares.secret_id
         WHERE hash = ? AND expires_at > ?
-      `).get(digest(req.params.token), now()) as { id: number; owner: number; name: string; encrypted: string } | undefined;
-      if (!entry) throw new HttpError(410, unavailable);
+      `).get(hash, timestamp) as { id: number; owner: number; name: string; encrypted: string } | undefined;
+      if (!entry) throw unavailableShare(hash, timestamp);
       const value = open(entry.encrypted, entry.owner, entry.name);
+      db.prepare("INSERT INTO share_outcomes (hash, reason, closed_at) VALUES (?, 'viewed', ?)").run(hash, timestamp);
       db.prepare('DELETE FROM shares WHERE id = ?').run(entry.id);
-      log(entry.owner, 'Share viewed', entry.name, now());
+      log(entry.owner, 'Share viewed', entry.name, timestamp);
       return { name: entry.name, value };
     }).immediate();
     res.json(reveal);
@@ -271,7 +309,10 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
   const onError: ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) { next(error); return; }
-    if (error instanceof HttpError) { res.status(error.status).json({ error: error.message }); return; }
+    if (error instanceof HttpError) {
+      res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+      return;
+    }
     const status = error?.status;
     if (status === 400 || status === 413) {
       res.status(status).json({ error: status === 400 ? 'Invalid request.' : 'Request is too large.' });
