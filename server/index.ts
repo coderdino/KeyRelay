@@ -35,14 +35,16 @@ const http = createHttpServer(app);
 
 if (dev) {
   const { createServer, normalizePath } = await import('vite');
-  const dbGlob = normalizePath(dbPath).replace(/[*?[\]{}()!+@]/g, '\\$&');
+  const literalGlob = (path: string) => normalizePath(path).replace(/[*?[\]{}()!+@]/g, '\\$&');
+  const dataGlob = literalGlob(resolve('data')) + '/**';
+  const dbGlob = literalGlob(dbPath);
   const vite = await createServer({
     publicDir: false,
     server: {
       middlewareMode: true,
       hmr: { server: http },
       fs: {
-        deny: ['.env*', '*.{crt,pem}', '**/.git/**', '**/data/**', dbGlob, dbGlob + '-*', dbGlob + '.dev-key'],
+        deny: ['.env*', '*.{crt,pem}', '**/.git/**', dataGlob, dbGlob, dbGlob + '-*', dbGlob + '.dev-key'],
       },
     },
     appType: 'spa',
