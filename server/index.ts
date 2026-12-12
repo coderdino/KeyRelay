@@ -35,7 +35,7 @@ const http = createHttpServer(app);
 
 if (dev) {
   const { createServer, normalizePath } = await import('vite');
-  const dbGlob = normalizePath(dbPath).replace(/[*?\[\]{}()!+@]/g, '\\$&');
+  const dbGlob = normalizePath(dbPath).replace(/[*?[\]{}()!+@]/g, '\\$&');
   const vite = await createServer({
     publicDir: false,
     server: {
