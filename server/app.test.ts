@@ -23,6 +23,7 @@ const bearer = (key: string) => 'Bearer ' + key;
 const single = '/api/v1/secrets/' + secret.name;
 const makeShare = (agent: ReturnType<typeof request.agent>) =>
   agent.post('/api/vault/shares').send({ name: secret.name, ttl: '10m' });
+const status = (path: string) => request(app).get('/api/public/shares/' + path.split('/').at(-1));
 const reveal = (path: string) => request(app).post('/api/public/shares/' + path.split('/').at(-1) + '/reveal').send({});
 afterAll(() => vault.db.close());
 
@@ -94,12 +95,17 @@ describe('one-time shares', () => {
     const { body } = await makeShare(agent).expect(201);
     expect(body.path).toMatch(/^\/s\/krl_/);
     await request(app).get('/api/public/shares/' + body.path.split('/').at(-1) + '/reveal').expect(404);
+    const active = await status(body.path).expect(204);
+    expect(active.text).toBe('');
+    expect(active.headers['cache-control']).toBe('no-store');
+    await status(body.path).expect(204);
     const results = await Promise.all([reveal(body.path), reveal(body.path)]);
     expect(results.map(result => result.status).sort()).toEqual([200, 410]);
     expect(results.find(result => result.status === 200)?.body).toEqual({ name: secret.name, value: secret.value });
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toEqual([]);
     expect(overview.body.logs).toMatchObject([{ action: 'Share viewed', subject: secret.name }]);
+    await status(body.path).expect(410);
     await reveal(body.path).expect(410);
   });
 
@@ -109,6 +115,7 @@ describe('one-time shares', () => {
     await add(agent);
     const expired = await makeShare(agent).expect(201);
     time = expired.body.expiresAt;
+    await status(expired.body.path).expect(410);
     await reveal(expired.body.path).expect(410);
     const active = await makeShare(agent).expect(201);
     const overview = await agent.get('/api/vault/overview').expect(200);
@@ -116,6 +123,7 @@ describe('one-time shares', () => {
     const revoke = '/api/vault/shares/' + overview.body.shares[0].id;
     await other.agent.delete(revoke).expect(404);
     await agent.delete(revoke).expect(204);
+    await status(active.body.path).expect(410);
     await reveal(active.body.path).expect(410);
     const superseded = await makeShare(agent).expect(201);
     await agent.put('/api/vault/secrets/' + secret.name).send({ ...secret, value: 'replacement test value' }).expect(200);

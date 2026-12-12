@@ -213,6 +213,12 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     if (!result.changes) throw new HttpError(404, 'Share not found.');
     res.sendStatus(204);
   });
+  app.get('/api/public/shares/:token', (req, res) => {
+    const active = db.prepare('SELECT 1 FROM shares WHERE hash = ? AND expires_at > ?')
+      .get(digest(req.params.token), now());
+    if (!active) throw new HttpError(410, unavailable);
+    res.sendStatus(204);
+  });
   app.post('/api/public/shares/:token/reveal', (req, res) => {
     body(req);
     const reveal = db.transaction(() => {

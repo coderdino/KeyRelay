@@ -36,15 +36,28 @@ function Auth({ mode, switchMode, close, signedIn }: {
 function SharePage({ token }: { token: string }) {
   const [result, setResult] = useState<{ name: string; value: string }>();
   const [error, setError] = useState('');
-  const [unavailable, setUnavailable] = useState(false);
+  const [status, setStatus] = useState<'checking' | 'active' | 'unavailable' | 'error'>('checking');
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const sharePath = '/public/shares/' + encodeURIComponent(token);
+  useEffect(() => {
+    let current = true;
+    api<void>(sharePath).then(() => {
+      if (current) setStatus('active');
+    }).catch(issue => {
+      if (!current) return;
+      setStatus(issue instanceof ApiError && issue.status === 410 ? 'unavailable' : 'error');
+      setError(errorMessage(issue));
+    });
+    return () => { current = false; };
+  }, [sharePath, attempt]);
   async function reveal() {
     setBusy(true);
     setError('');
     try {
-      setResult(await api('/public/shares/' + encodeURIComponent(token) + '/reveal', 'POST', {}));
+      setResult(await api(sharePath + '/reveal', 'POST', {}));
     } catch (issue) {
-      setUnavailable(issue instanceof ApiError && issue.status === 410);
+      if (issue instanceof ApiError && issue.status === 410) setStatus('unavailable');
       setError(errorMessage(issue));
     } finally { setBusy(false); }
   }
@@ -53,13 +66,16 @@ function SharePage({ token }: { token: string }) {
     <div className="card share-card">
       <div className="feature-icon"><ShieldCheck size={25} /></div>
       <span className="kicker">PRIVATE, ONE-TIME SHARE</span>
-      <h1>{result ? 'Secret revealed' : unavailable ? 'Share unavailable' : 'A secret was shared with you'}</h1>
+      <h1>{result ? 'Secret revealed' : { checking: 'Checking share link…', active: 'A secret was shared with you', unavailable: 'Share unavailable', error: 'Could not check share' }[status]}</h1>
       <Notice>{error}</Notice>
+      {status === 'error' && <button type="button" className="button secondary" onClick={() => {
+        setStatus('checking'); setError(''); setAttempt(value => value + 1);
+      }}>Retry</button>}
       {result ? <>
         <p>This link is now burned. Copy the value before closing or refreshing this page.</p>
         <div className="recipient-value">{result.name}<pre tabIndex={0}>{result.value}</pre></div>
         <CopyButton value={result.value} label="Copy secret" />
-      </> : !unavailable && <>
+      </> : status === 'active' && <>
         <p>This link works only once. Make sure you’re ready to save the secret somewhere private before opening it.</p>
         <button type="button" className="button primary" onClick={reveal} disabled={busy}><Eye size={18} /> {busy ? 'Revealing…' : 'Reveal secret'}</button>
       </>}

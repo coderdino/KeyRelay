@@ -49,7 +49,7 @@ You can rotate your master key in **API & master key**. The previous key stops w
 
 Use the link icon next to a secret and choose a 10-minute, 1-hour, 24-hour, or 7-day expiry. Send the resulting URL privately. Loading the URL does not burn it; pressing **Reveal secret** does. The first successful reveal invalidates the link, even if the recipient fails to save the result. This doesn’t delete the original vault secret or erase copies the recipient already made. Revoke active links in **Share links**; deleting a secret or changing its name or value also revokes its active links.
 
-For programmatic use, the token after `/s/` scopes access to one secret. `POST /api/public/shares/:token/reveal` with `Content-Type: application/json` and body `{}` consumes it and returns `{ "name": "...", "value": "..." }`. Reusing it, or trying an expired or revoked token, returns `410`. Do not log these URLs or tokens.
+For programmatic use, the token after `/s/` scopes access to one secret. `GET /api/public/shares/:token` returns `204` without revealing or consuming an active share. `POST /api/public/shares/:token/reveal` with `Content-Type: application/json` and body `{}` consumes it and returns `{ "name": "...", "value": "..." }`. Both endpoints return `410` for a used, expired, or revoked token. Do not log these URLs or tokens.
 
 The free plan includes one vault, 50 secrets, 30 shares per UTC calendar month, and 7 days of access history (the Activity tab shows the latest 100 entries). Quota is used when a link is created. Planned flat-rate Pro features are multiple vaults, unlimited secrets and shares, longer history, and detailed share audits. Pro is not yet available; no payment details are collected.
 
