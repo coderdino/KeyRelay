@@ -149,10 +149,18 @@ describe('free plan limits', () => {
       await agent.post('/api/vault/secrets').send({ ...secret, name: 'KEY_' + i }).expect(201);
     }
     await agent.post('/api/vault/secrets').send({ ...secret, name: 'EXCESS' }).expect(409);
-    for (let i = 0; i < LIMITS.shares; i++) await makeShare(agent).expect(201);
-    await makeShare(agent).expect(409);
+    const active = await makeShare(agent).expect(201);
+    for (let i = 1; i < LIMITS.shares; i++) await makeShare(agent).expect(201);
+    const capped = await makeShare(agent).expect(409);
+    expect(capped.body.error).toContain('2026-02-01 at 00:00 UTC');
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.usage).toMatchObject({ vaults: 1, secrets: LIMITS.secrets, shares: LIMITS.shares });
+    expect(overview.body.usage.sharesResetAt).toBe(Date.UTC(2026, 1, 1));
+    await request(app).get(single).set('Authorization', bearer(key)).expect(200);
+    await agent.get('/api/vault/secrets/' + secret.name).expect(200);
+    await status(active.body.path).expect(204);
+    await reveal(active.body.path).expect(200);
+    await reveal(active.body.path).expect(410);
     await agent.delete('/api/vault/secrets/' + secret.name).expect(204);
     await add(agent);
     await makeShare(agent).expect(409);
@@ -166,6 +174,7 @@ describe('free plan limits', () => {
     await makeShare(agent).expect(201);
     const next = await agent.get('/api/vault/overview').expect(200);
     expect(next.body.usage.shares).toBe(1);
+    expect(next.body.usage.sharesResetAt).toBe(Date.UTC(2026, 2, 1));
     expect(next.body.logs).toEqual([]);
   });
 });
