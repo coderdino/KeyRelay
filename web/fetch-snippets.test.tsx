@@ -20,10 +20,22 @@ describe('fetch snippets', () => {
     expect(saved).toContain('Copy cURL');
     expect(saved).toContain('Copy Node.js');
     expect(saved).toContain('node fetch.mjs');
+    expect(saved).not.toContain('Copy Python');
     expect(renderToStaticMarkup(<FetchSnippets />)).toContain('YOUR_SECRET');
     expect(fetchCommands(origin, 'HACKATHON_DEMO').curl).toBe(
-      'curl -fsS "https://vault.example.test/api/v1/secrets/HACKATHON_DEMO" \\\n  -H "Authorization: Bearer $KEYRELAY_KEY"',
+      'curl --fail-with-body --silent --show-error \\\n  -H "Authorization: Bearer $KEYRELAY_KEY" \\\n  "https://vault.example.test/api/v1/secrets/HACKATHON_DEMO"',
     );
+  });
+
+  it('keeps the advanced API examples and uses the saved name in Python too', () => {
+    vi.stubGlobal('window', { location: { origin } });
+    const docs = renderToStaticMarkup(<FetchSnippets name="HACKATHON_DEMO" showAdvanced />);
+    expect(docs.match(/\/api\/v1\/secrets\/HACKATHON_DEMO/g)).toHaveLength(3);
+    expect(docs).toContain('Copy Python');
+    expect(docs).toContain('Copy dotenv download');
+    expect(docs).toContain('/api/v1/export.env');
+    expect(docs).toContain('umask 077');
+    expect(docs).not.toContain('YOUR_SECRET');
   });
 
   it('runs the Node snippet as an ES module and prints the fetched value', async () => {

@@ -72,6 +72,10 @@ describe('accounts and vault', () => {
     await agent.post('/api/vault/secrets').send({ name: 'MULTILINE', value: multiline }).expect(201);
     await agent.post('/api/vault/secrets').send({ name: 'LITERAL', value: literal }).expect(201);
     await request(app).get(single).expect(401);
+    await request(app).get(single).set('Authorization', bearer('kr_live_' + 'A'.repeat(43)))
+      .expect(401, { error: 'A valid Bearer master key is required.' });
+    await request(app).get('/api/v1/secrets/stripe_key').set('Authorization', bearer(key))
+      .expect(404, { error: 'Secret not found.' });
     const value = { name: secret.name, value: secret.value };
     const one = await request(app).get(single).set('Authorization', bearer(key)).expect(200, value);
     expect(one.headers['cache-control']).toBe('no-store');
@@ -85,6 +89,18 @@ describe('accounts and vault', () => {
     const rotated = await agent.post('/api/vault/master-key/rotate').send({}).expect(200);
     await request(app).get(single).set('Authorization', bearer(key)).expect(401);
     await request(app).get(single).set('Authorization', bearer(rotated.body.masterKey)).expect(200, value);
+  });
+
+  it('points to the lossless JSON endpoint when a value prevents a dotenv export', async () => {
+    const { agent, key } = await signup();
+    await add(agent);
+    const value = `contains ' " and \``;
+    await agent.post('/api/vault/secrets').send({ name: 'COMPLEX', value }).expect(201);
+    await request(app).get('/api/v1/export.env').set('Authorization', bearer(key))
+      .expect('Cache-Control', 'no-store')
+      .expect(422, { error: 'Cannot safely export COMPLEX as dotenv. Fetch the original value with GET /api/v1/secrets/COMPLEX instead.' });
+    await request(app).get('/api/v1/secrets/COMPLEX').set('Authorization', bearer(key))
+      .expect(200, { name: 'COMPLEX', value });
   });
 });
 
@@ -102,11 +118,14 @@ describe('one-time shares', () => {
     const results = await Promise.all([reveal(body.path), reveal(body.path)]);
     expect(results.map(result => result.status).sort()).toEqual([200, 410]);
     expect(results.find(result => result.status === 200)?.body).toEqual({ name: secret.name, value: secret.value });
+    expect(results.find(result => result.status === 200)?.headers).toMatchObject({
+      'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+    });
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toEqual([]);
     expect(overview.body.logs).toMatchObject([{ action: 'Share viewed', subject: secret.name }]);
-    await status(body.path).expect(410);
-    await reveal(body.path).expect(410);
+    await status(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
+    await reveal(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
   });
 
   it('refuses expired, revoked, and superseded shares without disclosing the value', async () => {
@@ -115,19 +134,35 @@ describe('one-time shares', () => {
     await add(agent);
     const expired = await makeShare(agent).expect(201);
     time = expired.body.expiresAt;
-    await status(expired.body.path).expect(410);
-    await reveal(expired.body.path).expect(410);
+    await status(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
+    await reveal(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
+    vault.cleanup(time);
+    await status(expired.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('expired'));
     const active = await makeShare(agent).expect(201);
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toHaveLength(1);
     const revoke = '/api/vault/shares/' + overview.body.shares[0].id;
     await other.agent.delete(revoke).expect(404);
     await agent.delete(revoke).expect(204);
-    await status(active.body.path).expect(410);
-    await reveal(active.body.path).expect(410);
+    await status(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
+    await reveal(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
     const superseded = await makeShare(agent).expect(201);
     await agent.put('/api/vault/secrets/' + secret.name).send({ ...secret, value: 'replacement test value' }).expect(200);
-    await reveal(superseded.body.path).expect(410);
+    await reveal(superseded.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
+
+    const deleted = await makeShare(agent).expect(201);
+    await agent.delete('/api/vault/secrets/' + secret.name).expect(204);
+    await status(deleted.body.path).expect(410).expect(({ body }) => {
+      expect(body).toEqual({ code: 'revoked', error: expect.any(String) });
+      expect(JSON.stringify(body)).not.toContain(secret.name);
+      expect(JSON.stringify(body)).not.toContain(secret.value);
+    });
+    time += LIMITS.historyDays * DAY;
+    vault.cleanup(time);
+    const forgotten = await status(deleted.body.path).expect(404);
+    const unknown = await status('/s/krl_' + '0'.repeat(43)).expect(404);
+    expect(forgotten.body).toEqual(unknown.body);
+    expect(unknown.body.code).toBe('not_found');
   });
 });
 
@@ -149,10 +184,18 @@ describe('free plan limits', () => {
       await agent.post('/api/vault/secrets').send({ ...secret, name: 'KEY_' + i }).expect(201);
     }
     await agent.post('/api/vault/secrets').send({ ...secret, name: 'EXCESS' }).expect(409);
-    for (let i = 0; i < LIMITS.shares; i++) await makeShare(agent).expect(201);
-    await makeShare(agent).expect(409);
+    const active = await makeShare(agent).expect(201);
+    for (let i = 1; i < LIMITS.shares; i++) await makeShare(agent).expect(201);
+    const capped = await makeShare(agent).expect(409);
+    expect(capped.body.error).toContain('2026-02-01 at 00:00 UTC');
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.usage).toMatchObject({ vaults: 1, secrets: LIMITS.secrets, shares: LIMITS.shares });
+    expect(overview.body.usage.sharesResetAt).toBe(Date.UTC(2026, 1, 1));
+    await request(app).get(single).set('Authorization', bearer(key)).expect(200);
+    await agent.get('/api/vault/secrets/' + secret.name).expect(200);
+    await status(active.body.path).expect(204);
+    await reveal(active.body.path).expect(200);
+    await reveal(active.body.path).expect(410);
     await agent.delete('/api/vault/secrets/' + secret.name).expect(204);
     await add(agent);
     await makeShare(agent).expect(409);
@@ -166,6 +209,7 @@ describe('free plan limits', () => {
     await makeShare(agent).expect(201);
     const next = await agent.get('/api/vault/overview').expect(200);
     expect(next.body.usage.shares).toBe(1);
+    expect(next.body.usage.sharesResetAt).toBe(Date.UTC(2026, 2, 1));
     expect(next.body.logs).toEqual([]);
   });
 });

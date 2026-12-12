@@ -29,6 +29,10 @@ export function createVault(path: string, key: Buffer) {
       secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
       expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS share_outcomes (
+      hash TEXT PRIMARY KEY, reason TEXT NOT NULL, closed_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS share_outcomes_age ON share_outcomes(closed_at);
     CREATE TABLE IF NOT EXISTS share_usage (
       owner INTEGER NOT NULL REFERENCES accounts(id), month TEXT NOT NULL, count INTEGER NOT NULL,
       PRIMARY KEY(owner, month)
@@ -58,7 +62,12 @@ export function createVault(path: string, key: Buffer) {
     db.prepare('INSERT INTO access_log(owner, action, subject, occurred_at) VALUES (?, ?, ?, ?)')
       .run(owner, action, subject, now);
   const cleanup = db.transaction((now: number) => {
+    db.prepare(`
+      INSERT INTO share_outcomes (hash, reason, closed_at)
+      SELECT hash, 'expired', expires_at FROM shares WHERE expires_at <= ?
+    `).run(now);
     db.prepare('DELETE FROM shares WHERE expires_at <= ?').run(now);
+    db.prepare('DELETE FROM share_outcomes WHERE closed_at <= ?').run(now - LIMITS.historyDays * DAY);
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
     db.prepare('DELETE FROM access_log WHERE occurred_at < ?').run(now - LIMITS.historyDays * DAY);
   });

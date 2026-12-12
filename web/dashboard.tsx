@@ -3,6 +3,7 @@ import { Activity, ArrowRight, Braces, CircleHelp, Clock3, Eye, KeyRound, Link2,
 import { ApiError, api, errorMessage, localTime } from './client';
 import { Brand, CopyButton, Modal, Notice } from './components';
 import { FetchSnippets } from './fetch-snippets';
+import { CreationQuota, ProPlan, shareResetTime } from './plans';
 
 type Secret = { name: string; note: string; updatedAt: number };
 type SecretValue = Omit<Secret, 'updatedAt'> & { value: string };
@@ -11,7 +12,7 @@ type Overview = {
   secrets: Secret[];
   shares: Share[];
   logs: { action: string; subject: string; occurredAt: number }[];
-  usage: { secrets: number; shares: number; vaults: number; month: string };
+  usage: { secrets: number; shares: number; vaults: number; sharesResetAt: number };
   limits: { secrets: number; shares: number; vaults: number; historyDays: number; historyEntries: number };
 };
 type DialogState =
@@ -22,6 +23,7 @@ type DialogState =
   | { kind: 'ready'; url: string; expiresAt: number }
   | { kind: 'delete'; name: string }
   | { kind: 'rotate' }
+  | { kind: 'plan' }
   | { kind: 'revoke'; share: Share };
 
 function Form({ onSubmit, action, children, danger }: { onSubmit: (data: FormData) => Promise<void>; action: string; children?: ReactNode; danger?: boolean }) {
@@ -48,14 +50,15 @@ function SecretFields({ secret }: { secret?: SecretValue }) {
   </>;
 }
 
-function Usage({ data }: { data: Overview }) {
+function Usage({ data, showPlan }: { data: Overview; showPlan: () => void }) {
   return <aside className="card usage" aria-label="Free plan usage">
     <div><span className="badge">FREE PLAN</span><h3>Usage & limits</h3></div>
     {(['vaults', 'secrets', 'shares'] as const).map(item => <div className="meter" key={item}>
       <div><span>{item === 'shares' ? 'Shares this month' : item === 'vaults' ? 'Vaults' : 'Secrets'}</span><strong>{data.usage[item]} / {data.limits[item]}</strong></div>
       <progress aria-label={item} value={data.usage[item]} max={data.limits[item]} />
     </div>)}
-    <p className="muted">Share quota resets on the first of each month (UTC). Your log keeps {data.limits.historyDays} days of activity.</p>
+    <p className="muted">Shares reset {shareResetTime(data.usage.sharesResetAt)}. Your log keeps {data.limits.historyDays} days of activity.</p>
+    <p><button type="button" className="link-button" onClick={showPlan}>View Pro plan</button></p>
   </aside>;
 }
 
@@ -63,7 +66,8 @@ function Docs({ name }: { name?: string }) {
   return <div className="card section-card">
     <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Unified API</h2><p>Fetch secrets from your server-side apps.</p></div></div>
     <div className="endpoint-list"><p><code>GET /api/v1/secrets</code><span>Read all secrets</span></p><p><code>GET /api/v1/secrets/:name</code><span>Read one secret</span></p><p><code>GET /api/v1/export.env</code><span>Export as dotenv text</span></p></div>
-    <FetchSnippets name={name} />
+    <p className="muted"><code>401</code> means the master key is missing or invalid; <code>404</code> means the secret name wasn’t found.</p>
+    <FetchSnippets name={name} showAdvanced />
   </div>;
 }
 
@@ -106,33 +110,47 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
     close();
     await refresh();
   }
+  async function create<T>(path: string, payload: object) {
+    try { return await api<T>(path, 'POST', payload); }
+    catch (issue) {
+      if (issue instanceof ApiError && issue.status === 409) await refresh();
+      throw issue;
+    }
+  }
+  function openCreation(next: Extract<DialogState, { kind: 'add' | 'share' }>) {
+    setDialog(next);
+    void refresh();
+  }
   const secretPath = (name: string) => '/vault/secrets/' + encodeURIComponent(name);
+  const showSecrets = () => { setTab('secrets'); close(); };
   async function saveSecret(form: FormData, previousName?: string) {
-    const { name } = await api<{ name: string }>(previousName ? secretPath(previousName) : '/vault/secrets', previousName ? 'PUT' : 'POST', Object.fromEntries(form));
+    const payload = Object.fromEntries(form);
+    const { name } = previousName
+      ? await api<{ name: string }>(secretPath(previousName), 'PUT', payload)
+      : await create<{ name: string }>('/vault/secrets', payload);
     setSavedName(name);
-    setTab('secrets');
-    close();
+    showSecrets();
     await refresh();
   }
   return <div className="workspace">
     <header className="site-header"><div className="site-inner"><Brand /><div className="account"><span>{email}</span><button className="button secondary button-small" onClick={logout}><LogOut size={16} /> Sign out</button></div></div></header>
     <main className="wrap dashboard">
-      <div className="dash-heading"><div><span className="eyebrow"><ShieldCheck size={14} /> PERSONAL WORKSPACE</span><h1>My vault</h1><p>Store secrets once. Fetch them from anywhere.</p></div><button className="button primary" onClick={() => setDialog({ kind: 'add' })}><Plus size={19} /> Add secret</button></div>
+      <div className="dash-heading"><div><span className="eyebrow"><ShieldCheck size={14} /> PERSONAL WORKSPACE</span><h1>My vault</h1><p>Store secrets once. Fetch them from anywhere.</p></div><button className="button primary" onClick={() => openCreation({ kind: 'add' })}><Plus size={19} /> Add secret</button></div>
       <nav className="dash-tabs" aria-label="Vault sections">{tabs.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => { setTab(id); void refresh(); }} aria-current={tab === id ? 'page' : undefined}><Icon size={17} />{label}</button>)}</nav>
       <Notice>{error}</Notice>
       {!data && <p>{error ? <button className="button secondary" onClick={refresh}>Retry</button> : 'Loading your vault…'}</p>}
-      {data && <div className="dash-grid"><div className="dash-content">
+      {data && <div className="dash-grid"><Usage data={data} showPlan={() => setDialog({ kind: 'plan' })} /><div className="dash-content">
         {tab === 'secrets' && savedName && <section className="card section-card fetch-next">
           <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Secret saved. Try fetching it.</h2><p>Fetch <code>{savedName}</code> from your terminal or Node.js.</p></div><button className="icon-button" type="button" aria-label="Dismiss fetch instructions" onClick={() => setSavedName(undefined)}><X size={18} /></button></div>
           <FetchSnippets name={savedName} />
         </section>}
         {tab === 'secrets' && <section className="card section-card">
           <div className="section-heading"><div className="feature-icon"><LockKeyhole size={21} /></div><div><h2>Secrets</h2><p>Values are encrypted at rest and hidden until you reveal them.</p></div></div>
-          {data.secrets.length === 0 ? <div className="empty"><KeyRound size={28} /><h3>Add your first secret</h3><p>Save an API key, token, or password to start.</p><button className="button secondary" onClick={() => setDialog({ kind: 'add' })}><Plus size={16} /> New secret</button></div> :
+          {data.secrets.length === 0 ? <div className="empty"><KeyRound size={28} /><h3>Add your first secret</h3><p>Save an API key, token, or password to start.</p><button className="button secondary" onClick={() => openCreation({ kind: 'add' })}><Plus size={16} /> New secret</button></div> :
             <ul className="entries">{data.secrets.map(secret => <li key={secret.name}><div className="entry-text"><code>{secret.name}</code><small>{secret.note || 'Updated ' + localTime(secret.updatedAt)}</small></div><div className="entry-actions">
               <button className="icon-button" type="button" title="Reveal" aria-label={'Reveal ' + secret.name} disabled={opening} onClick={() => openSecret('view', secret.name)}><Eye size={17} /></button>
               <button className="icon-button" type="button" title="Edit" aria-label={'Edit ' + secret.name} disabled={opening} onClick={() => openSecret('edit', secret.name)}><Pencil size={17} /></button>
-              <button className="icon-button" type="button" title="Share" aria-label={'Share ' + secret.name} onClick={() => setDialog({ kind: 'share', name: secret.name })}><Link2 size={17} /></button>
+              <button className="icon-button" type="button" title="Share" aria-label={'Share ' + secret.name} onClick={() => openCreation({ kind: 'share', name: secret.name })}><Link2 size={17} /></button>
               <button className="icon-button red" type="button" title="Delete" aria-label={'Delete ' + secret.name} onClick={() => setDialog({ kind: 'delete', name: secret.name })}><Trash2 size={17} /></button>
             </div></li>)}</ul>}
         </section>}
@@ -149,17 +167,33 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
         </section>}
         {tab === 'api' && <><Docs name={(data.secrets.find(secret => secret.name === savedName) ?? data.secrets[0])?.name} /><section className="card section-card"><div className="section-heading"><div className="feature-icon"><KeyRound size={21} /></div><div><h2>Master key</h2><p>Generate a replacement if you lose your key or think it was exposed.</p></div></div><button className="button secondary" onClick={() => setDialog({ kind: 'rotate' })}><RefreshCw size={16} /> Rotate master key</button></section></>}
-      </div><Usage data={data} /></div>}
+      </div></div>}
       <footer className="dash-footer"><CircleHelp size={15} /> Never put your master key in frontend code, shared chats, or version control.</footer>
     </main>
-    {dialog && <Modal key={dialog.kind} title={{ add: 'Add a secret', edit: 'Edit secret', view: 'Secret value', share: 'Create one-time share', ready: 'Your share link is ready', revoke: 'Revoke this share?', delete: 'Delete this secret?', rotate: 'Rotate your master key?' }[dialog.kind]} close={close}>
-      {(dialog.kind === 'add' || dialog.kind === 'edit') && <Form action="Save secret" onSubmit={form => saveSecret(form, dialog.kind === 'edit' ? dialog.secret.name : undefined)}><SecretFields secret={dialog.kind === 'edit' ? dialog.secret : undefined} /></Form>}
+    {dialog && <Modal key={dialog.kind} title={{ add: 'Add a secret', edit: 'Edit secret', view: 'Secret value', share: 'Create one-time share', ready: 'Your share link is ready', revoke: 'Revoke this share?', delete: 'Delete this secret?', rotate: 'Rotate your master key?', plan: 'Plan details' }[dialog.kind]} close={close}>
+      {dialog.kind === 'add' && (data ? <CreationQuota item="secret slot" remaining={data.limits.secrets - data.usage.secrets} recovery={<>
+        <p className="quota-note">All {data.limits.secrets} secret slots are in use. Existing secrets are still available to fetch and reveal.</p>
+        <p>To add another secret, delete one you no longer need.</p>
+        <button type="button" className="button primary" onClick={showSecrets}>Manage secrets</button>
+      </>}>
+        <Form action="Save secret" onSubmit={form => saveSecret(form)}><SecretFields /></Form>
+      </CreationQuota> : error ? <><Notice>{error}</Notice><button type="button" className="button secondary" onClick={refresh}>Retry</button></> : <p role="status">Checking vault usage…</p>)}
+      {dialog.kind === 'edit' && <Form action="Save secret" onSubmit={form => saveSecret(form, dialog.secret.name)}><SecretFields secret={dialog.secret} /></Form>}
       {dialog.kind === 'view' && <><p><code>{dialog.secret.name}</code></p><pre tabIndex={0}>{dialog.secret.value}</pre><CopyButton value={dialog.secret.value} label="Copy secret" /></>}
-      {dialog.kind === 'share' && <Form action="Create share link" onSubmit={async form => {
-        const result = await api<{ path: string; expiresAt: number }>('/vault/shares', 'POST', { name: dialog.name, ttl: form.get('ttl') });
-        setDialog({ kind: 'ready', url: new URL(result.path, window.location.origin).href, expiresAt: result.expiresAt });
-        await refresh();
-      }}><p>Share <code>{dialog.name}</code>. Anyone with the link can reveal the value once before it expires.</p><label>Expires after<select name="ttl" defaultValue="1h"><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="24h">24 hours</option><option value="7d">7 days</option></select></label></Form>}
+      {dialog.kind === 'share' && data && <CreationQuota item="share link" remaining={data.limits.shares - data.usage.shares} recovery={<>
+        <p className="quota-note">All {data.limits.shares} share links for this month are used. You can create more on {shareResetTime(data.usage.sharesResetAt)}.</p>
+        <p>Existing links still work until they’re opened, revoked, or expired. You can still fetch and reveal your secrets.</p>
+      </>}>
+        <Form action="Create share link" onSubmit={async form => {
+          const result = await create<{ path: string; expiresAt: number }>('/vault/shares', { name: dialog.name, ttl: form.get('ttl') });
+          const url = new URL(result.path, window.location.origin);
+          url.hash = url.pathname.slice('/s/'.length);
+          url.pathname = '/s/';
+          setDialog({ kind: 'ready', url: url.href, expiresAt: result.expiresAt });
+          await refresh();
+        }}><p>Share <code>{dialog.name}</code>. Anyone with the link can reveal the value once before it expires.</p><label>Expires after<select name="ttl" defaultValue="1h"><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="24h">24 hours</option><option value="7d">7 days</option></select></label><small>Creating a link uses one share, even if it’s never opened. Quota resets {shareResetTime(data.usage.sharesResetAt)}.</small></Form>
+      </CreationQuota>}
+      {dialog.kind === 'plan' && <ProPlan />}
       {dialog.kind === 'ready' && <><p>Send this link privately. It works once and expires {localTime(dialog.expiresAt)}. Copy it now; it won’t be shown again.</p><input className="share-url" value={dialog.url} readOnly aria-label="One-time share URL" onFocus={event => event.target.select()} /><div className="modal-actions"><CopyButton value={dialog.url} label="Copy link" /><button className="button primary" onClick={close}>Done <ArrowRight size={16} /></button></div></>}
       {dialog.kind === 'delete' && <Form action="Delete secret" danger onSubmit={async () => {
         await mutate(secretPath(dialog.name), 'DELETE');

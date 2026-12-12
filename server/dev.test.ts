@@ -44,6 +44,20 @@ it('serves dev under a data ancestor while denying the vault, env files and proj
   const frontend = await fetch(url + '/web/main.tsx');
   expect(frontend.status).toBe(200);
   expect(frontend.headers.get('content-type')).toContain('javascript');
+  for (const path of ['/s/', '/s/legacy-fixture']) {
+    const share = await fetch(url + path, { headers: { 'User-Agent': 'Slackbot-LinkExpanding', 'Sec-Purpose': 'prefetch' } });
+    expect(share.status).toBe(200);
+    expect(share.headers.get('cache-control')).toBe('no-store');
+    expect(share.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(share.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const html = await share.text();
+    expect(html).toContain('property="og:title" content="Private one-time share · KeyRelay"');
+    expect(html).toContain('<noscript>');
+    expect(html).not.toContain('legacy-fixture');
+    const head = await fetch(url + path, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
+  }
   const files = [database, database + '-wal', database + '-shm', database + '.dev-key', join(project, '.env.local'), join(project, 'data', 'fixture.txt')];
   for (const file of files) {
     const route = '/' + relative(project, file).split('/').map(encodeURIComponent).join('/');
