@@ -60,14 +60,55 @@ function Usage({ data }: { data: Overview }) {
 
 function Docs() {
   const origin = window.location.origin;
-  const curl = 'curl "' + origin + '/api/v1/secrets/YOUR_SECRET" \\\n  -H "Authorization: Bearer $KEYRELAY_KEY"';
-  const javascript = 'const response = await fetch(\n  "' + origin + '/api/v1/secrets/YOUR_SECRET",\n  { headers: { Authorization: "Bearer " + process.env.KEYRELAY_KEY } }\n);\nif (!response.ok) throw new Error("KeyRelay request failed");\nconst { value } = await response.json();';
+  const curl = `curl --fail-with-body --silent --show-error \\
+  -H "Authorization: Bearer $KEYRELAY_KEY" \\
+  "${origin}/api/v1/secrets/YOUR_SECRET"`;
+  const javascript = `const response = await fetch(
+  "${origin}/api/v1/secrets/YOUR_SECRET",
+  { headers: { Authorization: "Bearer " + process.env.KEYRELAY_KEY } }
+);
+if (!response.ok) {
+  const error = await response.json().catch(() => null);
+  throw new Error("KeyRelay HTTP " + response.status + ": " + (error?.error ?? response.statusText));
+}
+const { value } = await response.json();`;
+  const python = `import json
+import os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+request = Request(
+    "${origin}/api/v1/secrets/YOUR_SECRET",
+    headers={"Authorization": "Bearer " + os.environ["KEYRELAY_KEY"]},
+)
+try:
+    with urlopen(request, timeout=10) as response:
+        value = json.load(response)["value"]
+except HTTPError as error:
+    try:
+        message = json.load(error).get("error", error.reason)
+    except (AttributeError, ValueError):
+        message = error.reason
+    raise SystemExit(f"KeyRelay HTTP {error.code}: {message}") from None`;
+  const dotenv = `(
+  umask 077
+  env_file=$(mktemp) || exit 1
+  trap 'rm -f "$env_file"' EXIT
+  curl --fail --silent --show-error \\
+    -H "Authorization: Bearer $KEYRELAY_KEY" \\
+    "${origin}/api/v1/export.env" -o "$env_file" || exit 1
+  node --env-file="$env_file" app.mjs
+)`;
   return <div className="card section-card">
     <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Unified API</h2><p>Set <code>KEYRELAY_KEY</code> to your master key in a trusted server environment. Never use it in browser code.</p></div></div>
     <div className="endpoint-list"><p><code>GET /api/v1/secrets</code><span>Read all secrets</span></p><p><code>GET /api/v1/secrets/:name</code><span>Read one secret</span></p><p><code>GET /api/v1/export.env</code><span>Export as dotenv text</span></p></div>
-    {[{ label: 'cURL', value: curl }, { label: 'JavaScript (Node.js)', value: javascript }].map(item => <div className="snippet" key={item.label}>
+    <p className="muted">Replace <code>YOUR_SECRET</code> with the exact secret name (case-sensitive). Save the Node.js example as an <code>.mjs</code> file. The Python example uses only the standard library.</p>
+    <p className="muted"><code>401</code> means the master key is missing or invalid; <code>404</code> means the secret name wasn’t found.</p>
+    {[{ label: 'cURL', value: curl }, { label: 'JavaScript (Node.js)', value: javascript }, { label: 'Python', value: python }].map(item => <div className="snippet" key={item.label}>
       <div><strong>{item.label}</strong><CopyButton value={item.value} /></div><pre tabIndex={0}>{item.value}</pre>
     </div>)}
+    <p className="muted">Dotenv export downloads the entire vault. Load it with a dotenv parser, not <code>source</code>. Replace <code>app.mjs</code> with your Node.js entry point. If export returns <code>422</code>, fetch the original values with the JSON API instead.</p>
+    <div className="snippet"><div><strong>Shell (.env download)</strong><CopyButton value={dotenv} /></div><pre tabIndex={0}>{dotenv}</pre></div>
   </div>;
 }
 

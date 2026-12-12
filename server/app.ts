@@ -253,7 +253,7 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
         return parseEnv('VALUE=' + delimiter + value + delimiter).VALUE === value;
       });
       if (!quote || value.includes('\r') || value.includes('\0')) {
-        throw new HttpError(422, 'Cannot safely export ' + name + ' as dotenv. Use the JSON API for this secret.');
+        throw new HttpError(422, 'Cannot safely export ' + name + ' as dotenv. Fetch the original value with GET /api/v1/secrets/' + name + ' instead.');
       }
       return name + '=' + quote + value + quote;
     });
