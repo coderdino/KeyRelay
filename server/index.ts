@@ -1,6 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { createApp } from './app.js';
 import { createVault } from './vault.js';
@@ -9,6 +10,7 @@ const dbPath = resolve(process.env.KEYRELAY_DB_PATH ?? 'data/keyrelay.sqlite');
 const dev = process.argv[1]?.endsWith('.ts');
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.PORT ?? 3000);
+const host = process.env.HOST ?? (dev ? '127.0.0.1' : '0.0.0.0');
 const trustProxy = Number(process.env.KEYRELAY_TRUST_PROXY ?? 0);
 const secureCookies = process.env.KEYRELAY_SECURE_COOKIES === 'true' || production;
 mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
@@ -29,10 +31,22 @@ const vault = createVault(dbPath, Buffer.from(keyHex, 'hex'));
 vault.cleanup(Date.now());
 setInterval(() => vault.cleanup(Date.now()), 60_000).unref();
 const app = createApp(vault, { secureCookies, trustProxy, dev });
+const http = createHttpServer(app);
 
 if (dev) {
-  const { createServer } = await import('vite');
-  const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
+  const { createServer, normalizePath } = await import('vite');
+  const dbGlob = normalizePath(dbPath).replace(/[*?\[\]{}()!+@]/g, '\\$&');
+  const vite = await createServer({
+    publicDir: false,
+    server: {
+      middlewareMode: true,
+      hmr: { server: http },
+      fs: {
+        deny: ['.env*', '*.{crt,pem}', '**/.git/**', '**/data/**', dbGlob, dbGlob + '-*', dbGlob + '.dev-key'],
+      },
+    },
+    appType: 'spa',
+  });
   app.use(vite.middlewares);
 } else {
   const webRoot = resolve('dist/web');
@@ -42,5 +56,7 @@ if (dev) {
   });
 }
 
-const host = process.env.HOST ?? '0.0.0.0';
-app.listen(port, host, () => console.log('KeyRelay listening on port ' + port));
+http.listen(port, host, () => {
+  const address = http.address();
+  if (address && typeof address !== 'string') console.log('KeyRelay listening on ' + address.address + ':' + address.port);
+});
