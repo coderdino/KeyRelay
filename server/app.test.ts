@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -71,9 +74,10 @@ describe('accounts and vault', () => {
     const literal = 'literal\\ntext';
     await agent.post('/api/vault/secrets').send({ name: 'MULTILINE', value: multiline }).expect(201);
     await agent.post('/api/vault/secrets').send({ name: 'LITERAL', value: literal }).expect(201);
-    await request(app).get(single).expect(401);
+    await request(app).get(single).expect(401).expect('WWW-Authenticate', 'Bearer');
     await request(app).get(single).set('Authorization', bearer('kr_live_' + 'A'.repeat(43)))
-      .expect(401, { error: 'A valid Bearer master key is required.' });
+      .expect(401, { error: 'A valid Bearer master key is required.' })
+      .expect('WWW-Authenticate', 'Bearer');
     await request(app).get('/api/v1/secrets/stripe_key').set('Authorization', bearer(key))
       .expect(404, { error: 'Secret not found.' });
     const value = { name: secret.name, value: secret.value };
@@ -89,6 +93,13 @@ describe('accounts and vault', () => {
     const rotated = await agent.post('/api/vault/master-key/rotate').send({}).expect(200);
     await request(app).get(single).set('Authorization', bearer(key)).expect(401);
     await request(app).get(single).set('Authorization', bearer(rotated.body.masterKey)).expect(200, value);
+    await agent.get('/api/vault/secrets/' + secret.name).expect(200);
+    const afterRotate = await agent.get('/api/vault/overview').expect(200);
+    expect(afterRotate.body.logs.map((entry: { action: string; subject: string }) => [entry.action, entry.subject]).slice(0, 3)).toEqual([
+      ['Vault reveal', secret.name],
+      ['API fetch', secret.name],
+      ['Master key rotated', 'Master key'],
+    ]);
   });
 
   it('points to the lossless JSON endpoint when a value prevents a dotenv export', async () => {
@@ -123,7 +134,10 @@ describe('one-time shares', () => {
     });
     const overview = await agent.get('/api/vault/overview').expect(200);
     expect(overview.body.shares).toEqual([]);
-    expect(overview.body.logs).toMatchObject([{ action: 'Share viewed', subject: secret.name }]);
+    expect(overview.body.logs).toMatchObject([
+      { action: 'Share viewed', subject: secret.name },
+      { action: 'Share created', subject: secret.name },
+    ]);
     await status(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
     await reveal(body.path).expect(410).expect(({ body }) => expect(body.code).toBe('viewed'));
   });
@@ -146,6 +160,8 @@ describe('one-time shares', () => {
     await agent.delete(revoke).expect(204);
     await status(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
     await reveal(active.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
+    const afterRevoke = await agent.get('/api/vault/overview').expect(200);
+    expect(afterRevoke.body.logs[0]).toMatchObject({ action: 'Share revoked', subject: secret.name });
     const superseded = await makeShare(agent).expect(201);
     await agent.put('/api/vault/secrets/' + secret.name).send({ ...secret, value: 'replacement test value' }).expect(200);
     await reveal(superseded.body.path).expect(410).expect(({ body }) => expect(body.code).toBe('revoked'));
@@ -206,10 +222,44 @@ describe('free plan limits', () => {
     time = later;
     vault.cleanup(time);
     await agent.post('/api/auth/login').send({ email, password }).expect(200);
+    const cleared = await agent.get('/api/vault/overview').expect(200);
+    expect(cleared.body.logs).toEqual([]);
     await makeShare(agent).expect(201);
     const next = await agent.get('/api/vault/overview').expect(200);
     expect(next.body.usage.shares).toBe(1);
     expect(next.body.usage.sharesResetAt).toBe(Date.UTC(2026, 2, 1));
-    expect(next.body.logs).toEqual([]);
+    expect(next.body.logs).toMatchObject([{ action: 'Share created', subject: secret.name }]);
+  });
+});
+
+describe('security hardening', () => {
+  it('rate-limits /api/v1 and /api/public/shares', async () => {
+    const isolatedVault = createVault(':memory:', randomBytes(32));
+    const isolatedApp = createApp(isolatedVault);
+    try {
+      for (let i = 0; i < 120; i++) {
+        await request(isolatedApp).get('/api/v1/secrets').expect(401);
+      }
+      await request(isolatedApp).get('/api/v1/secrets').expect(429);
+
+      for (let i = 0; i < 60; i++) {
+        await request(isolatedApp).get('/api/public/shares/krl_' + 'A'.repeat(43)).expect(404);
+      }
+      await request(isolatedApp).get('/api/public/shares/krl_' + 'A'.repeat(43)).expect(429);
+    } finally {
+      isolatedVault.db.close();
+    }
+  });
+
+  it('restricts on-disk SQLite vault file permissions to owner-only (0600)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'keyrelay-perm-'));
+    const dbFile = join(dir, 'vault.sqlite');
+    const diskVault = createVault(dbFile, randomBytes(32));
+    try {
+      expect(statSync(dbFile).mode & 0o777).toBe(0o600);
+    } finally {
+      diskVault.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

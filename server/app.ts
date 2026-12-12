@@ -92,6 +92,16 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     windowMs: 15 * 60_000, limit: 40, standardHeaders: 'draft-8', legacyHeaders: false,
     message: { error: 'Too many sign-in attempts. Try again in 15 minutes.' },
   });
+  const apiLimiter = rateLimit({
+    windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false,
+    message: { error: 'Too many API requests. Try again in a minute.' },
+  });
+  const shareLimiter = rateLimit({
+    windowMs: 15 * 60_000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false,
+    message: { error: 'Too many share requests. Try again in 15 minutes.' },
+  });
+  app.use('/api/v1', apiLimiter);
+  app.use('/api/public/shares', shareLimiter);
   const dummyHash = bcrypt.hashSync('not-an-account', 12);
   app.post('/api/auth/signup', authLimiter, async (req, res) => {
     const { email, password } = credentials(req);
@@ -123,7 +133,10 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     body(req);
     const user = sessionAccount(req);
     const masterKey = token('kr_live_');
-    db.prepare('UPDATE accounts SET master_hash = ? WHERE id = ?').run(digest(masterKey), user.id);
+    db.transaction(() => {
+      db.prepare('UPDATE accounts SET master_hash = ? WHERE id = ?').run(digest(masterKey), user.id);
+      log(user.id, 'Master key rotated', 'Master key', now());
+    }).immediate();
     res.json({ masterKey });
   });
 
@@ -170,7 +183,9 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
   app.get('/api/vault/secrets/:name', (req, res) => {
     const owner = sessionAccount(req).id;
     const item = findSecret(owner, req.params.name);
-    res.json({ name: item.name, value: open(item.encrypted, owner, item.name), note: item.note });
+    const value = open(item.encrypted, owner, item.name);
+    log(owner, 'Vault reveal', item.name, now());
+    res.json({ name: item.name, value, note: item.note });
   });
   const revokeSecretShares = (secretId: number, timestamp: number) => {
     db.prepare(`
@@ -219,11 +234,13 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
         const date = new Date(count.sharesResetAt).toISOString().slice(0, 10);
         throw new HttpError(409, `Free includes ${LIMITS.shares} share links per UTC calendar month. Your quota resets on ${date} at 00:00 UTC.`);
       }
+      const timestamp = now();
       db.prepare('INSERT INTO shares (hash, secret_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-        .run(digest(shareToken), item.id, expiresAt, now());
+        .run(digest(shareToken), item.id, expiresAt, timestamp);
       db.prepare(`
         INSERT INTO share_usage VALUES (?, ?, 1) ON CONFLICT(owner, month) DO UPDATE SET count = count + 1
       `).run(owner, count.month);
+      log(owner, 'Share created', item.name, timestamp);
     }).immediate();
     res.status(201).json({ path: '/s/' + shareToken, expiresAt });
   });
@@ -231,13 +248,14 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     const owner = sessionAccount(req).id;
     db.transaction(() => {
       const timestamp = now();
-      const result = db.prepare(`
-        INSERT INTO share_outcomes (hash, reason, closed_at)
-        SELECT shares.hash, 'revoked', ? FROM shares JOIN secrets ON shares.secret_id = secrets.id
+      const entry = db.prepare(`
+        SELECT shares.hash, secrets.name FROM shares JOIN secrets ON shares.secret_id = secrets.id
         WHERE shares.id = ? AND owner = ? AND expires_at > ?
-      `).run(timestamp, req.params.id, owner, timestamp);
-      if (!result.changes) throw new HttpError(404, 'Share not found.');
+      `).get(req.params.id, owner, timestamp) as { hash: string; name: string } | undefined;
+      if (!entry) throw new HttpError(404, 'Share not found.');
+      db.prepare("INSERT INTO share_outcomes (hash, reason, closed_at) VALUES (?, 'revoked', ?)").run(entry.hash, timestamp);
       db.prepare('DELETE FROM shares WHERE id = ?').run(req.params.id);
+      log(owner, 'Share revoked', entry.name, timestamp);
     }).immediate();
     res.sendStatus(204);
   });
@@ -312,9 +330,10 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
-  const onError: ErrorRequestHandler = (error, _req, res, next) => {
+  const onError: ErrorRequestHandler = (error, req, res, next) => {
     if (res.headersSent) { next(error); return; }
     if (error instanceof HttpError) {
+      if (error.status === 401 && req.path.startsWith('/api/v1/')) res.set('WWW-Authenticate', 'Bearer');
       res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
       return;
     }
