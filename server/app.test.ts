@@ -124,6 +124,16 @@ describe('one-time shares', () => {
 });
 
 describe('free plan limits', () => {
+  it('only returns the 100 most recent access events, newest first even at the same timestamp', async () => {
+    const { agent, email } = await signup();
+    const { id } = vault.db.prepare('SELECT id FROM accounts WHERE email = ?').get(email) as { id: number };
+    for (let i = 0; i <= 100; i++) vault.log(id, 'API fetch', 'KEY_' + i, time);
+    const { body } = await agent.get('/api/vault/overview').expect(200);
+    expect(body.limits.historyEntries).toBe(100);
+    expect(body.logs.map((entry: { subject: string }) => entry.subject))
+      .toEqual(Array.from({ length: 100 }, (_, i) => 'KEY_' + (100 - i)));
+  });
+
   it('caps secrets and counts all created shares even after deleting; resets shares by UTC month and expires logs', async () => {
     const { agent, key, email } = await signup();
     await add(agent);

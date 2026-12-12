@@ -38,6 +38,7 @@ export function createVault(path: string, key: Buffer) {
       action TEXT NOT NULL, subject TEXT NOT NULL, occurred_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS access_log_age ON access_log(occurred_at);
+    CREATE INDEX IF NOT EXISTS access_log_owner_recent ON access_log(owner, occurred_at DESC, id DESC);
   `);
   const seal = (value: string, owner: number, name: string) => {
     const iv = randomBytes(12);

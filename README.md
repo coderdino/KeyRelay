@@ -51,7 +51,7 @@ Use the link icon next to a secret and choose a 10-minute, 1-hour, 24-hour, or 7
 
 For programmatic use, the token after `/s/` scopes access to one secret. `POST /api/public/shares/:token/reveal` with `Content-Type: application/json` and body `{}` consumes it and returns `{ "name": "...", "value": "..." }`. Reusing it, or trying an expired or revoked token, returns `410`. Do not log these URLs or tokens.
 
-The free plan includes one vault, 50 secrets, 30 shares per UTC calendar month, and 7 days of access history. Quota is used when a link is created. Planned flat-rate Pro features are multiple vaults, unlimited secrets and shares, longer history, and detailed share audits. Pro is not yet available; no payment details are collected.
+The free plan includes one vault, 50 secrets, 30 shares per UTC calendar month, and 7 days of access history (the Activity tab shows the latest 100 entries). Quota is used when a link is created. Planned flat-rate Pro features are multiple vaults, unlimited secrets and shares, longer history, and detailed share audits. Pro is not yet available; no payment details are collected.
 
 Secret values are encrypted at rest with AES-256-GCM. Names and notes aren’t encrypted; never use them for secret material. Master keys, session IDs, and share tokens are stored only as hashes. The operator controls the encryption key, so this is not an end-to-end encrypted service.
 

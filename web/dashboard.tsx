@@ -11,7 +11,7 @@ type Overview = {
   shares: Share[];
   logs: { action: string; subject: string; occurredAt: number }[];
   usage: { secrets: number; shares: number; vaults: number; month: string };
-  limits: { secrets: number; shares: number; vaults: number; historyDays: number };
+  limits: { secrets: number; shares: number; vaults: number; historyDays: number; historyEntries: number };
 };
 type DialogState =
   | { kind: 'add' }
@@ -135,7 +135,7 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
         </section>}
         {tab === 'activity' && <section className="card section-card">
-          <div className="section-heading"><div className="feature-icon"><Activity size={21} /></div><div><h2>Access history</h2><p>Successful API reads, exports, and share reveals from the last {data.limits.historyDays} days.</p></div></div>
+          <div className="section-heading"><div className="feature-icon"><Activity size={21} /></div><div><h2>Access history</h2><p>The latest {data.limits.historyEntries} successful API reads, exports, and share reveals from the last {data.limits.historyDays} days.</p></div></div>
           {data.logs.length === 0 ? <div className="empty"><Activity size={26} /><h3>No access events yet</h3><p>API fetches and share views will show here.</p></div> :
             <ul className="entries">{data.logs.map((entry, index) => <li key={index}><div className="entry-text"><strong>{entry.action}</strong><small>{entry.subject}</small></div><time dateTime={new Date(entry.occurredAt).toISOString()}>{localTime(entry.occurredAt)}</time></li>)}</ul>}
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>

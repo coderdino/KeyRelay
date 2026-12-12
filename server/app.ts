@@ -143,8 +143,8 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     `).all(owner, now());
     const logs = db.prepare(`
       SELECT action, subject, occurred_at AS occurredAt FROM access_log
-      WHERE owner = ? AND occurred_at >= ? ORDER BY occurred_at DESC, id DESC
-    `).all(owner, now() - LIMITS.historyDays * DAY);
+      WHERE owner = ? AND occurred_at >= ? ORDER BY occurred_at DESC, id DESC LIMIT ?
+    `).all(owner, now() - LIMITS.historyDays * DAY, LIMITS.historyEntries);
     res.json({ secrets, shares, logs, usage: usage(owner), limits: LIMITS });
   });
   app.post('/api/vault/secrets', (req, res) => {
