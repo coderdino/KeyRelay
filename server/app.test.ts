@@ -1,0 +1,153 @@
+import { randomBytes } from 'node:crypto';
+import { parseEnv } from 'node:util';
+import request from 'supertest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createApp } from './app.js';
+import { DAY, LIMITS } from './constants.js';
+import { createVault } from './vault.js';
+
+const vault = createVault(':memory:', randomBytes(32));
+let time = Date.UTC(2026, 0, 1);
+const app = createApp(vault, { now: () => time });
+const password = 'test-only passphrase';
+let accountNumber = 0;
+async function signup() {
+  const agent = request.agent(app);
+  const email = 'builder-' + ++accountNumber + '@example.test';
+  const response = await agent.post('/api/auth/signup').send({ email, password }).expect(201);
+  return { agent, email, response, key: response.body.masterKey as string };
+}
+const secret = { name: 'STRIPE_KEY', value: 'fixture#123', note: 'Test project' };
+const add = (agent: ReturnType<typeof request.agent>) => agent.post('/api/vault/secrets').send(secret).expect(201);
+const bearer = (key: string) => 'Bearer ' + key;
+const single = '/api/v1/secrets/' + secret.name;
+const makeShare = (agent: ReturnType<typeof request.agent>) =>
+  agent.post('/api/vault/shares').send({ name: secret.name, ttl: '10m' });
+const reveal = (path: string) => request(app).post('/api/public/shares/' + path.split('/').at(-1) + '/reveal').send({});
+afterAll(() => vault.db.close());
+
+describe('accounts and vault', () => {
+  it('requires a cookie for the dashboard; never returns the master key on login; invalidates logout', async () => {
+    await request(app).get('/api/vault/overview').expect(401);
+    const { agent, email, key, response } = await signup();
+    expect(key).toMatch(/^kr_live_/);
+    expect(response.headers['set-cookie'][0]).toMatch(/HttpOnly; SameSite=Strict/);
+    const row = vault.db.prepare('SELECT master_hash, password_hash FROM accounts WHERE email = ?').get(email);
+    expect(JSON.stringify(row)).not.toContain(key);
+    expect(JSON.stringify(row)).not.toContain(password);
+    await agent.get('/api/auth/session').expect(200, { email });
+    await agent.post('/api/auth/logout').type('form').send({}).expect(400);
+    await agent.post('/api/auth/logout').send({}).expect(204);
+    await agent.get('/api/auth/session').expect(401);
+    await agent.post('/api/auth/login').send({ email, password: 'wrong password' }).expect(401);
+    await agent.post('/api/auth/login').send({ email, password }).expect(200, { email });
+    await agent.get('/api/auth/session').expect(200, { email });
+  });
+
+  it('encrypts values, isolates accounts, and allows editing and deleting', async () => {
+    const { agent, key, email } = await signup();
+    const other = await signup();
+    await add(agent);
+    expect(JSON.stringify(vault.db.prepare('SELECT s.encrypted FROM secrets s JOIN accounts a ON a.id = s.owner WHERE a.email = ?').get(email))).not.toContain(secret.value);
+    const overview = await agent.get('/api/vault/overview').expect(200);
+    expect(overview.body.secrets[0]).toMatchObject({ name: secret.name, note: secret.note });
+    expect(JSON.stringify(overview.body)).not.toContain(secret.value);
+    await other.agent.get('/api/vault/secrets/' + secret.name).expect(404);
+    await request(app).get(single).set('Authorization', bearer(other.key)).expect(404);
+    const named = '/api/vault/secrets/' + secret.name;
+    await agent.get(named).expect(200, secret);
+    await agent.put(named).send({ ...secret, name: 'NEW_KEY', value: 'updated' }).expect(200);
+    await agent.get(named).expect(404);
+    await request(app).get('/api/v1/secrets/NEW_KEY').set('Authorization', bearer(key)).expect(200, { name: 'NEW_KEY', value: 'updated' });
+    await agent.delete('/api/vault/secrets/NEW_KEY').expect(204);
+    await request(app).get('/api/v1/secrets/NEW_KEY').set('Authorization', bearer(key)).expect(404);
+  });
+
+  it('fetches one or all by bearer key, exports dotenv, logs fetches, and rotates the key', async () => {
+    const { agent, key } = await signup();
+    await add(agent);
+    const multiline = ' first # line\nsecond line ';
+    const literal = 'literal\\ntext';
+    await agent.post('/api/vault/secrets').send({ name: 'MULTILINE', value: multiline }).expect(201);
+    await agent.post('/api/vault/secrets').send({ name: 'LITERAL', value: literal }).expect(201);
+    await request(app).get(single).expect(401);
+    const value = { name: secret.name, value: secret.value };
+    const one = await request(app).get(single).set('Authorization', bearer(key)).expect(200, value);
+    expect(one.headers['cache-control']).toBe('no-store');
+    const list = await request(app).get('/api/v1/secrets').set('Authorization', bearer(key)).expect(200);
+    expect(list.body.secrets).toContainEqual(value);
+    const exported = await request(app).get('/api/v1/export.env').set('Authorization', bearer(key)).expect(200);
+    expect(parseEnv(exported.text)).toEqual({ STRIPE_KEY: secret.value, MULTILINE: multiline, LITERAL: literal });
+    const { body } = await agent.get('/api/vault/overview').expect(200);
+    expect(body.logs.map((entry: { action: string }) => entry.action)).toEqual(['API export', 'API fetch', 'API fetch']);
+    await agent.post('/api/vault/master-key/rotate').type('form').send({}).expect(400);
+    const rotated = await agent.post('/api/vault/master-key/rotate').send({}).expect(200);
+    await request(app).get(single).set('Authorization', bearer(key)).expect(401);
+    await request(app).get(single).set('Authorization', bearer(rotated.body.masterKey)).expect(200, value);
+  });
+});
+
+describe('one-time shares', () => {
+  it('does not burn on GET; exactly one concurrent reveal succeeds and is logged', async () => {
+    const { agent } = await signup();
+    await add(agent);
+    const { body } = await makeShare(agent).expect(201);
+    expect(body.path).toMatch(/^\/s\/krl_/);
+    await request(app).get('/api/public/shares/' + body.path.split('/').at(-1) + '/reveal').expect(404);
+    const results = await Promise.all([reveal(body.path), reveal(body.path)]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 410]);
+    expect(results.find(result => result.status === 200)?.body).toEqual({ name: secret.name, value: secret.value });
+    const overview = await agent.get('/api/vault/overview').expect(200);
+    expect(overview.body.shares).toEqual([]);
+    expect(overview.body.logs).toMatchObject([{ action: 'Share viewed', subject: secret.name }]);
+    await reveal(body.path).expect(410);
+  });
+
+  it('refuses expired, revoked, and superseded shares without disclosing the value', async () => {
+    const { agent } = await signup();
+    const other = await signup();
+    await add(agent);
+    const expired = await makeShare(agent).expect(201);
+    time = expired.body.expiresAt;
+    await reveal(expired.body.path).expect(410);
+    const active = await makeShare(agent).expect(201);
+    const overview = await agent.get('/api/vault/overview').expect(200);
+    expect(overview.body.shares).toHaveLength(1);
+    const revoke = '/api/vault/shares/' + overview.body.shares[0].id;
+    await other.agent.delete(revoke).expect(404);
+    await agent.delete(revoke).expect(204);
+    await reveal(active.body.path).expect(410);
+    const superseded = await makeShare(agent).expect(201);
+    await agent.put('/api/vault/secrets/' + secret.name).send({ ...secret, value: 'replacement test value' }).expect(200);
+    await reveal(superseded.body.path).expect(410);
+  });
+});
+
+describe('free plan limits', () => {
+  it('caps secrets and counts all created shares even after deleting; resets shares by UTC month and expires logs', async () => {
+    const { agent, key, email } = await signup();
+    await add(agent);
+    for (let i = 1; i < LIMITS.secrets; i++) {
+      await agent.post('/api/vault/secrets').send({ ...secret, name: 'KEY_' + i }).expect(201);
+    }
+    await agent.post('/api/vault/secrets').send({ ...secret, name: 'EXCESS' }).expect(409);
+    for (let i = 0; i < LIMITS.shares; i++) await makeShare(agent).expect(201);
+    await makeShare(agent).expect(409);
+    const overview = await agent.get('/api/vault/overview').expect(200);
+    expect(overview.body.usage).toMatchObject({ vaults: 1, secrets: LIMITS.secrets, shares: LIMITS.shares });
+    await agent.delete('/api/vault/secrets/' + secret.name).expect(204);
+    await add(agent);
+    await makeShare(agent).expect(409);
+    await request(app).get(single).set('Authorization', bearer(key)).expect(200);
+    const later = Date.UTC(2026, 1, 1);
+    time = later - LIMITS.historyDays * DAY - 1;
+    await request(app).get(single).set('Authorization', bearer(key)).expect(200);
+    time = later;
+    vault.cleanup(time);
+    await agent.post('/api/auth/login').send({ email, password }).expect(200);
+    await makeShare(agent).expect(201);
+    const next = await agent.get('/api/vault/overview').expect(200);
+    expect(next.body.usage.shares).toBe(1);
+    expect(next.body.logs).toEqual([]);
+  });
+});
