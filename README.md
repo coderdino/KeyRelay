@@ -18,6 +18,15 @@ Open <http://localhost:3000>. Create your free vault, copy your master key when 
 
 To run behind HTTPS, set `NODE_ENV=production` and a persistent `KEYRELAY_ENCRYPTION_KEY` (generate it with `openssl rand -hex 32`). Keep the key separate from database backups. If you lose the key, you can’t decrypt existing values. See `.env.example` for settings. Set `KEYRELAY_TRUST_PROXY` to the exact number of trusted proxy hops only when those proxies control the forwarding headers.
 
+## Deploy (public)
+
+This Docker image runs KeyRelay behind the host’s HTTPS proxy. Use **one replica** with a persistent volume mounted at `/data`; SQLite is not shared across machines. In your provider’s secret settings, set `KEYRELAY_ENCRYPTION_KEY` to a stable 64-character hex key. Use a new key for an empty vault, or use the existing key if migrating an existing database. The image defaults to `KEYRELAY_DB_PATH=/data/keyrelay.sqlite`, `PORT=3000`, and `KEYRELAY_TRUST_PROXY=1` for a single trusted proxy hop.
+
+- **Fly.io:** An owner with a Fly organization and billing can create the app with `fly apps create keyrelay` (change `app` in `fly.toml` if the name is taken), then create its volume with `fly volumes create keyrelay_data --app keyrelay --region iad --size 1`. Set the key as a Fly secret before the first `fly deploy --ha=false`. Keep the service at one Machine in the volume’s region. The configuration keeps it awake and serves it over HTTPS at `https://<app>.fly.dev`.
+- **Railway:** Connect the repo in an owner-managed project, use the Dockerfile and its default start command, attach a volume at `/data`, and add the same environment variables in the service’s settings. Keep one replica, leave serverless sleeping disabled, set the health check to `/`, and generate a public domain after approval.
+
+For migration, create a consistent SQLite backup using SQLite’s backup API rather than copying a live database file. Restore it at the configured path before starting the container, ensure restored files are writable by UID 1000, and supply the original encryption key via the host’s secret store. Keep backups and the key separate. Existing share links use the old origin; send them again with the new HTTPS origin if needed.
+
 ## Unified REST API
 
 Create a vault, save the master key when it’s shown, and add a secret (the examples use `STRIPE_KEY`; replace it with your exact, case-sensitive name). Set `KEYRELAY_URL` to your KeyRelay origin, such as `http://localhost:3000`, without a trailing slash. Set `KEYRELAY_KEY` to the same master key in each trusted server or deploy environment. Treat it like a password: don’t put it in frontend code, URLs, or committed files.
