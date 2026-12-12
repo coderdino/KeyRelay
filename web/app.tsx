@@ -4,6 +4,7 @@ import { ApiError, api, errorMessage } from './client';
 import { Brand, CopyButton, Modal, Notice } from './components';
 import { Landing } from './landing';
 import { Dashboard } from './dashboard';
+import { freeCapacity } from './plans';
 
 type AuthResult = { email: string; masterKey?: string };
 
@@ -22,7 +23,7 @@ function Auth({ mode, switchMode, close, signedIn }: {
     catch (issue) { setError(errorMessage(issue)); setBusy(false); }
   }
   return <Modal title={signup ? 'Create your free vault' : 'Sign in to KeyRelay'} close={close}>
-    <p>{signup ? 'One vault. No credit card required.' : 'Pick up where you left off.'}</p>
+    <p>{signup ? `One vault with ${freeCapacity}. No credit card required.` : 'Pick up where you left off.'}</p>
     <form className="form" onSubmit={submit}>
       <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
       <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} minLength={10} required />{signup && <small>At least 10 characters and at most 72 bytes.</small>}</label>

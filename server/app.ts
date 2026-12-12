@@ -133,10 +133,12 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     return item;
   };
   const usage = (owner: number) => {
-    const month = new Date(now()).toISOString().slice(0, 7);
+    const current = new Date(now());
+    const month = current.toISOString().slice(0, 7);
+    const sharesResetAt = Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1);
     const secrets = (db.prepare('SELECT count(*) AS count FROM secrets WHERE owner = ?').get(owner) as { count: number }).count;
     const shares = (db.prepare('SELECT count FROM share_usage WHERE owner = ? AND month = ?').get(owner, month) as { count: number } | undefined)?.count ?? 0;
-    return { month, secrets, shares, vaults: 1 };
+    return { month, secrets, shares, vaults: 1, sharesResetAt };
   };
   app.get('/api/vault/overview', (req, res) => {
     const owner = sessionAccount(req).id;
@@ -156,7 +158,7 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     const { name, value, note } = secretInput(req);
     db.transaction(() => {
       if (usage(owner).secrets >= LIMITS.secrets) {
-        throw new HttpError(409, 'The Free vault holds up to 50 secrets. Delete one before adding another.');
+        throw new HttpError(409, `The Free vault holds up to ${LIMITS.secrets} secrets. Delete one before adding another.`);
       }
       if (!db.prepare('INSERT OR IGNORE INTO secrets(owner, name, encrypted, note, updated_at) VALUES (?, ?, ?, ?, ?)')
         .run(owner, name, seal(value, owner, name), note, now()).changes) {
@@ -213,7 +215,10 @@ export function createApp(vault: Vault, opts: { now?: () => number; secureCookie
     db.transaction(() => {
       const item = findSecret(owner, name);
       const count = usage(owner);
-      if (count.shares >= LIMITS.shares) throw new HttpError(409, 'Free includes 30 share links per UTC calendar month. Your quota resets next month.');
+      if (count.shares >= LIMITS.shares) {
+        const date = new Date(count.sharesResetAt).toISOString().slice(0, 10);
+        throw new HttpError(409, `Free includes ${LIMITS.shares} share links per UTC calendar month. Your quota resets on ${date} at 00:00 UTC.`);
+      }
       db.prepare('INSERT INTO shares (hash, secret_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
         .run(digest(shareToken), item.id, expiresAt, now());
       db.prepare(`
