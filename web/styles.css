@@ -123,8 +123,10 @@ progress::-webkit-progress-value { background: var(--accent); }
 .account { gap: 10px; min-width: 0; }
 .account span { color: var(--muted); overflow-wrap: anywhere; }
 .endpoint-list p { display: flex; justify-content: space-between; align-items: baseline; gap: 5px 14px; margin: 0; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--border); font-size: .83rem; }
+.fetch-next .icon-button { margin-inline-start: auto; }
 .snippet { margin-top: 13px; }
 .snippet > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .87rem; }
+.snippet > p { margin: 3px 0 0; }
 .snippet pre { margin: 6px 0 0; }
 .modal { color: var(--ink); width: min(100% - 28px, 490px); border: 1px solid var(--border); padding: 19px; border-radius: 14px; box-shadow: 0 20px 90px #18102866; }
 .modal::backdrop { background: #23173880; }
@@ -143,6 +145,7 @@ textarea { resize: vertical; }
 .key-display svg { flex-shrink: 0; }
 .share-url { font-size: .85rem; }
 .modal-actions { margin-top: 13px; display: flex; gap: 8px; flex-wrap: wrap; }
+.master-key-actions > .secondary { width: 10rem; }
 .link-button { border: 0; background: transparent; color: var(--accent); font-weight: 700; padding: 0; text-decoration: underline; }
 .notice { padding: 9px 11px; border: 1px solid #efc5d2; border-radius: 7px; color: #842446; background: #fff3f7; margin-bottom: 8px; font-size: .9rem; }
 .share-page { width: min(490px, calc(100% - 32px)); margin: clamp(28px, 13vh, 110px) auto; text-align: center; }

@@ -30,10 +30,19 @@ Always call from a trusted server. Treat the master key like a password and donâ
 
 Each endpoint expects `Authorization: Bearer <master key>`. Missing or invalid keys return `401`; unknown secret names return `404`; values unsupported by dotenv return `422`. Responses arenâ€™t cacheable.
 
+After saving a secret, the vault shows copyable examples with its real name and your KeyRelay URL. To try the examples below, replace `STRIPE_KEY` with your secret name and set these variables in a trusted shell:
+
+```sh
+export KEYRELAY_URL='http://localhost:3000'
+export KEYRELAY_KEY='paste-your-master-key-here'
+```
+
 ```sh
 curl -fsS "${KEYRELAY_URL}/api/v1/secrets/STRIPE_KEY" \
   -H "Authorization: Bearer ${KEYRELAY_KEY}"
 ```
+
+Save this as `fetch.mjs` and run `node fetch.mjs` in the same shell:
 
 ```js
 const response = await fetch(process.env.KEYRELAY_URL + "/api/v1/secrets/STRIPE_KEY", {
@@ -41,6 +50,7 @@ const response = await fetch(process.env.KEYRELAY_URL + "/api/v1/secrets/STRIPE_
 });
 if (!response.ok) throw new Error("KeyRelay request failed");
 const { value } = await response.json();
+console.log(value);
 ```
 
 You can rotate your master key in **API & master key**. The previous key stops working immediately.

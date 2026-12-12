@@ -107,7 +107,7 @@ function Workspace() {
     {key && <Modal title="Save your master key" close={() => setKey(undefined)}>
       <p>This is the only time we’ll show this key. Save it somewhere secure. It can read <strong>every secret in your vault</strong>; use it only from trusted servers.</p>
       <pre className="key-display"><KeyRound size={17} /> <span>{key}</span></pre>
-      <div className="modal-actions"><CopyButton value={key} label="Copy master key" /><button className="button primary" onClick={() => setKey(undefined)}>Done</button></div>
+      <div className="modal-actions master-key-actions"><CopyButton value={key} label="Copy master key" /><button className="button primary" onClick={() => setKey(undefined)}>Done</button></div>
     </Modal>}
   </>;
 }

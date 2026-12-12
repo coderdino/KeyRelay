@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Activity, ArrowRight, Braces, CircleHelp, Clock3, Eye, KeyRound, Link2, LockKeyhole, LogOut, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Activity, ArrowRight, Braces, CircleHelp, Clock3, Eye, KeyRound, Link2, LockKeyhole, LogOut, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ApiError, api, errorMessage, localTime } from './client';
 import { Brand, CopyButton, Modal, Notice } from './components';
+import { FetchSnippets } from './fetch-snippets';
 
 type Secret = { name: string; note: string; updatedAt: number };
 type SecretValue = Omit<Secret, 'updatedAt'> & { value: string };
@@ -58,16 +59,11 @@ function Usage({ data }: { data: Overview }) {
   </aside>;
 }
 
-function Docs() {
-  const origin = window.location.origin;
-  const curl = 'curl "' + origin + '/api/v1/secrets/YOUR_SECRET" \\\n  -H "Authorization: Bearer $KEYRELAY_KEY"';
-  const javascript = 'const response = await fetch(\n  "' + origin + '/api/v1/secrets/YOUR_SECRET",\n  { headers: { Authorization: "Bearer " + process.env.KEYRELAY_KEY } }\n);\nif (!response.ok) throw new Error("KeyRelay request failed");\nconst { value } = await response.json();';
+function Docs({ name }: { name?: string }) {
   return <div className="card section-card">
-    <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Unified API</h2><p>Set <code>KEYRELAY_KEY</code> to your master key in a trusted server environment. Never use it in browser code.</p></div></div>
+    <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Unified API</h2><p>Fetch secrets from your server-side apps.</p></div></div>
     <div className="endpoint-list"><p><code>GET /api/v1/secrets</code><span>Read all secrets</span></p><p><code>GET /api/v1/secrets/:name</code><span>Read one secret</span></p><p><code>GET /api/v1/export.env</code><span>Export as dotenv text</span></p></div>
-    {[{ label: 'cURL', value: curl }, { label: 'JavaScript (Node.js)', value: javascript }].map(item => <div className="snippet" key={item.label}>
-      <div><strong>{item.label}</strong><CopyButton value={item.value} /></div><pre tabIndex={0}>{item.value}</pre>
-    </div>)}
+    <FetchSnippets name={name} />
   </div>;
 }
 
@@ -84,6 +80,7 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
   const [dialog, setDialog] = useState<DialogState>();
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('secrets');
   const [opening, setOpening] = useState(false);
+  const [savedName, setSavedName] = useState<string>();
   async function refresh() {
     try { setData(await api<Overview>('/vault/overview')); setError(''); }
     catch (issue) {
@@ -110,6 +107,13 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
     await refresh();
   }
   const secretPath = (name: string) => '/vault/secrets/' + encodeURIComponent(name);
+  async function saveSecret(form: FormData, previousName?: string) {
+    const { name } = await api<{ name: string }>(previousName ? secretPath(previousName) : '/vault/secrets', previousName ? 'PUT' : 'POST', Object.fromEntries(form));
+    setSavedName(name);
+    setTab('secrets');
+    close();
+    await refresh();
+  }
   return <div className="workspace">
     <header className="site-header"><div className="site-inner"><Brand /><div className="account"><span>{email}</span><button className="button secondary button-small" onClick={logout}><LogOut size={16} /> Sign out</button></div></div></header>
     <main className="wrap dashboard">
@@ -118,6 +122,10 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
       <Notice>{error}</Notice>
       {!data && <p>{error ? <button className="button secondary" onClick={refresh}>Retry</button> : 'Loading your vault…'}</p>}
       {data && <div className="dash-grid"><div className="dash-content">
+        {tab === 'secrets' && savedName && <section className="card section-card fetch-next">
+          <div className="section-heading"><div className="feature-icon"><Braces size={21} /></div><div><h2>Secret saved. Try fetching it.</h2><p>Fetch <code>{savedName}</code> from your terminal or Node.js.</p></div><button className="icon-button" type="button" aria-label="Dismiss fetch instructions" onClick={() => setSavedName(undefined)}><X size={18} /></button></div>
+          <FetchSnippets name={savedName} />
+        </section>}
         {tab === 'secrets' && <section className="card section-card">
           <div className="section-heading"><div className="feature-icon"><LockKeyhole size={21} /></div><div><h2>Secrets</h2><p>Values are encrypted at rest and hidden until you reveal them.</p></div></div>
           {data.secrets.length === 0 ? <div className="empty"><KeyRound size={28} /><h3>Add your first secret</h3><p>Save an API key, token, or password to start.</p><button className="button secondary" onClick={() => setDialog({ kind: 'add' })}><Plus size={16} /> New secret</button></div> :
@@ -140,12 +148,12 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
             <ul className="entries">{data.logs.map((entry, index) => <li key={index}><div className="entry-text"><strong>{entry.action}</strong><small>{entry.subject}</small></div><time dateTime={new Date(entry.occurredAt).toISOString()}>{localTime(entry.occurredAt)}</time></li>)}</ul>}
           <button className="button secondary button-small" onClick={refresh}><RefreshCw size={15} /> Refresh</button>
         </section>}
-        {tab === 'api' && <><Docs /><section className="card section-card"><div className="section-heading"><div className="feature-icon"><KeyRound size={21} /></div><div><h2>Master key</h2><p>Generate a replacement if you lose your key or think it was exposed.</p></div></div><button className="button secondary" onClick={() => setDialog({ kind: 'rotate' })}><RefreshCw size={16} /> Rotate master key</button></section></>}
+        {tab === 'api' && <><Docs name={(data.secrets.find(secret => secret.name === savedName) ?? data.secrets[0])?.name} /><section className="card section-card"><div className="section-heading"><div className="feature-icon"><KeyRound size={21} /></div><div><h2>Master key</h2><p>Generate a replacement if you lose your key or think it was exposed.</p></div></div><button className="button secondary" onClick={() => setDialog({ kind: 'rotate' })}><RefreshCw size={16} /> Rotate master key</button></section></>}
       </div><Usage data={data} /></div>}
       <footer className="dash-footer"><CircleHelp size={15} /> Never put your master key in frontend code, shared chats, or version control.</footer>
     </main>
     {dialog && <Modal key={dialog.kind} title={{ add: 'Add a secret', edit: 'Edit secret', view: 'Secret value', share: 'Create one-time share', ready: 'Your share link is ready', revoke: 'Revoke this share?', delete: 'Delete this secret?', rotate: 'Rotate your master key?' }[dialog.kind]} close={close}>
-      {(dialog.kind === 'add' || dialog.kind === 'edit') && <Form action="Save secret" onSubmit={form => mutate(dialog.kind === 'edit' ? secretPath(dialog.secret.name) : '/vault/secrets', dialog.kind === 'edit' ? 'PUT' : 'POST', Object.fromEntries(form))}><SecretFields secret={dialog.kind === 'edit' ? dialog.secret : undefined} /></Form>}
+      {(dialog.kind === 'add' || dialog.kind === 'edit') && <Form action="Save secret" onSubmit={form => saveSecret(form, dialog.kind === 'edit' ? dialog.secret.name : undefined)}><SecretFields secret={dialog.kind === 'edit' ? dialog.secret : undefined} /></Form>}
       {dialog.kind === 'view' && <><p><code>{dialog.secret.name}</code></p><pre tabIndex={0}>{dialog.secret.value}</pre><CopyButton value={dialog.secret.value} label="Copy secret" /></>}
       {dialog.kind === 'share' && <Form action="Create share link" onSubmit={async form => {
         const result = await api<{ path: string; expiresAt: number }>('/vault/shares', 'POST', { name: dialog.name, ttl: form.get('ttl') });
@@ -153,7 +161,10 @@ export function Dashboard({ email, setMasterKey, signedOut }: { email: string; s
         await refresh();
       }}><p>Share <code>{dialog.name}</code>. Anyone with the link can reveal the value once before it expires.</p><label>Expires after<select name="ttl" defaultValue="1h"><option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="24h">24 hours</option><option value="7d">7 days</option></select></label></Form>}
       {dialog.kind === 'ready' && <><p>Send this link privately. It works once and expires {localTime(dialog.expiresAt)}. Copy it now; it won’t be shown again.</p><input className="share-url" value={dialog.url} readOnly aria-label="One-time share URL" onFocus={event => event.target.select()} /><div className="modal-actions"><CopyButton value={dialog.url} label="Copy link" /><button className="button primary" onClick={close}>Done <ArrowRight size={16} /></button></div></>}
-      {dialog.kind === 'delete' && <Form action="Delete secret" danger onSubmit={() => mutate(secretPath(dialog.name), 'DELETE')}><p><code>{dialog.name}</code> and its active shares will stop working immediately.</p></Form>}
+      {dialog.kind === 'delete' && <Form action="Delete secret" danger onSubmit={async () => {
+        await mutate(secretPath(dialog.name), 'DELETE');
+        if (dialog.name === savedName) setSavedName(undefined);
+      }}><p><code>{dialog.name}</code> and its active shares will stop working immediately.</p></Form>}
       {dialog.kind === 'revoke' && <Form action="Revoke link" danger onSubmit={() => mutate('/vault/shares/' + dialog.share.id, 'DELETE')}><p>This link to <code>{dialog.share.name}</code> will stop working immediately.</p></Form>}
       {dialog.kind === 'rotate' && <Form action="Rotate key" danger onSubmit={async () => {
         const result = await api<{ masterKey: string }>('/vault/master-key/rotate', 'POST', {});
