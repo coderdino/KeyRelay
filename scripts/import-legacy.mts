@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { db } from "../src/lib/db";
-import { importLegacyVault } from "../src/lib/legacy-import";
+import nextEnv from "@next/env";
+
+// Load .env, .env.local, etc. with Next.js's own precedence, so secrets are encrypted
+// with the same KEYRELAY_ENCRYPTION_KEY the app reads.
+nextEnv.loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
+const { db } = await import("../src/lib/db");
+const { importLegacyVault } = await import("../src/lib/legacy-import");
 
 // Usage: npm run import:legacy -- [path/to/keyrelay.sqlite]
 // The legacy key comes from LEGACY_ENCRYPTION_KEY (the old app's hex KEYRELAY_ENCRYPTION_KEY)
