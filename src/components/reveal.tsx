@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { api, timeLeft } from "@/lib/api-client";
 import { decryptShare, type SharePayload } from "@/lib/share-crypto";
 import { CopyButton } from "./copy-button";
@@ -20,9 +20,12 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
   const [state, setState] = useState<State>({ step: "loading" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const fragmentRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const fragment = window.location.hash.slice(1);
+    // Remember the key across effect re-runs (Strict Mode), since we erase it from the URL below.
+    fragmentRef.current ??= window.location.hash.slice(1);
+    const fragment = fragmentRef.current;
     // Drop the key from the address bar and history as soon as we've read it.
     if (fragment) history.replaceState(null, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the key only exists client-side
@@ -38,6 +41,10 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
 
   async function reveal() {
     if (!key) return;
+    if (!window.isSecureContext || !crypto?.subtle) {
+      setError("This page must be opened over HTTPS to decrypt the secret. The link has not been used.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
