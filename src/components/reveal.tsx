@@ -105,6 +105,7 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
           <Button className="mt-5 w-full" onClick={reveal} disabled={busy}>
             {busy ? "Decrypting…" : "Reveal secret"}
           </Button>
+          <div className="mt-3"><ErrorText>{error}</ErrorText></div>
         </>
       )}
 
