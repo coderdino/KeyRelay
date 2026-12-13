@@ -28,7 +28,6 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
     const fragment = fragmentRef.current;
     // Drop the key from the address bar and history as soon as we've read it.
     if (fragment) history.replaceState(null, "", window.location.pathname);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the key only exists client-side
     setKey(fragment || null);
     if (!fragment) {
       setState({ step: "missing-key" });

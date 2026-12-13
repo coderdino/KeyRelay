@@ -1,4 +1,6 @@
+import { parse as parseDotenv } from "dotenv";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { toDotenv } from "@/lib/secrets";
 import { db } from "@/lib/db";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { decryptShare, encryptForShare } from "@/lib/share-crypto";
@@ -94,7 +96,7 @@ describe("vault API", () => {
     const json = await (await env.GET(request("GET", "/api/v1/env", { headers: bearer(masterKey) }))).json();
     expect(json).toEqual({ OPENAI_API_KEY: "sk-2", STRIPE_KEY: 'with "quotes"\nand newline' });
     const dotenv = await (await env.GET(request("GET", "/api/v1/env?format=dotenv", { headers: bearer(masterKey) }))).text();
-    expect(dotenv).toBe('OPENAI_API_KEY="sk-2"\nSTRIPE_KEY="with \\"quotes\\"\\nand newline"\n');
+    expect(parseDotenv(dotenv)).toEqual(json);
 
     const del = await secret.DELETE(
       request("DELETE", "/api/v1/secrets/OPENAI_API_KEY", { headers: bearer(masterKey) }),
@@ -149,6 +151,24 @@ describe("vault API", () => {
     expect(noOrigin.status).toBe(403);
     const ok = await secret.PUT(request("PUT", "/api/v1/secrets/X", { cookie, body: { value: "x" } }), params({ name: "X" }));
     expect(ok.status).toBe(201);
+  });
+});
+
+describe("request hardening", () => {
+  it("dotenv export round-trips tricky values or refuses them", () => {
+    const env = { A: "plain", B: "it's", C: "it's `x`", D: "multi\nline", E: "back\\slash" };
+    expect(parseDotenv(toDotenv(env))).toEqual(env);
+    expect(() => toDotenv({ X: `'\`"` })).toThrow(/JSON export/);
+  });
+
+  it("rejects non-JSON content types (cross-site form posts)", async () => {
+    const req = request("POST", "/api/auth/login", { body: { email: "a@b.co", password: "x" }, headers: { "content-type": "text/plain" } });
+    expect((await login.POST(req)).status).toBe(415);
+  });
+
+  it("rejects oversized JSON bodies", async () => {
+    const res = await signup.POST(request("POST", "/api/auth/signup", { body: { email: "big@example.com", password: "x".repeat(300_000) } }));
+    expect(res.status).toBe(413);
   });
 });
 

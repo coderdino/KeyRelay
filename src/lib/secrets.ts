@@ -52,8 +52,17 @@ export async function exportSecrets(userId: string): Promise<Record<string, stri
   return Object.fromEntries(rows.map((r) => [r.name, decryptSecret(r.ciphertext, aad(userId, r.name))]));
 }
 
+// dotenv has no escape sequences except \n/\r inside double quotes, so pick a quote
+// character the value doesn't contain; values that fit none are rejected, never mangled.
+function dotenvQuote(name: string, value: string): string {
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes("`")) return `\`${value}\``;
+  if (!value.includes('"') && !/\\[nr]/.test(value)) return `"${value}"`;
+  throw new HttpError(422, "dotenv_unrepresentable", `Secret "${name}" can't be written as dotenv; use the JSON export.`);
+}
+
 export function toDotenv(env: Record<string, string>): string {
   return Object.entries(env)
-    .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+    .map(([k, v]) => `${k}=${dotenvQuote(k, v)}`)
     .join("\n") + "\n";
 }
