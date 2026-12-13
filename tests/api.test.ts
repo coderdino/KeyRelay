@@ -157,7 +157,7 @@ describe("vault API", () => {
 
 describe("request hardening", () => {
   it("dotenv export round-trips tricky values or refuses them", () => {
-    const env = { A: "plain", B: "it's", C: "it's `x`", D: "multi\nline", E: "back\\slash" };
+    const env = { A: "plain", B: "it's", C: "it's `x`", D: "multi\nline", E: "back\\slash", F: "crlf\r\nkey" };
     expect(parseDotenv(toDotenv(env))).toEqual(env);
     expect(() => toDotenv({ X: `'\`"` })).toThrow(/JSON export/);
   });
