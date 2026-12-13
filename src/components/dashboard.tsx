@@ -158,7 +158,7 @@ function SecretsCard({ secrets, onChange }: { secrets: SecretMeta[]; onChange: (
         </div>
         <div>
           <Label htmlFor="secret-value">Value</Label>
-          <Input id="secret-value" type="password" placeholder="sk-…" required value={value} onChange={(e) => setValue(e.target.value)} className="font-mono" autoComplete="off" />
+          <Textarea id="secret-value" rows={1} placeholder="sk-… (multiline values like PEM keys are kept)" required value={value} onChange={(e) => setValue(e.target.value)} className="font-mono" autoComplete="off" spellCheck={false} />
         </div>
         <div className="sm:col-span-2 flex gap-3">
           <Input placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
