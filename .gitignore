@@ -47,3 +47,6 @@ next-env.d.ts
 /test.db
 /test.db-journal
 /prisma/test.db*
+
+# legacy Express/Vite installs kept the vault + generated key here
+/data/
