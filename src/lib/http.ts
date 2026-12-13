@@ -54,6 +54,10 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
   throw new HttpError(400, "invalid_json", "Request body must be a JSON object.");
 }
 
+// Prefer the address our nearest proxy recorded: x-real-ip, else the last X-Forwarded-For hop.
+// The leftmost X-Forwarded-For entry is whatever the caller claimed.
 export function clientIp(req: Request): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip") || "local";
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
 }
