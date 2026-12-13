@@ -36,10 +36,16 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
   };
 }
 
+const MAX_BODY_BYTES = 256 * 1024;
+
 export async function readJson(req: Request): Promise<Record<string, unknown>> {
   // Requiring application/json forces a CORS preflight, so cross-site forms can't post here.
   if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     throw new HttpError(415, "unsupported_media_type", "Content-Type must be application/json.");
+  }
+  const length = Number(req.headers.get("content-length"));
+  if (!Number.isFinite(length) || length > MAX_BODY_BYTES) {
+    throw new HttpError(413, "body_too_large", "Request body is missing a Content-Length or is too large.");
   }
   try {
     const body = await req.json();
