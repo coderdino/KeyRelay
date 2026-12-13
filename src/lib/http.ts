@@ -38,19 +38,39 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+async function readText(req: Request, limit: number): Promise<string> {
+  if (Number(req.headers.get("content-length")) > limit) throw tooLarge();
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const tooLarge = () => new HttpError(413, "body_too_large", "Request body is too large.");
+
 export async function readJson(req: Request): Promise<Record<string, unknown>> {
   // Requiring application/json forces a CORS preflight, so cross-site forms can't post here.
   if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     throw new HttpError(415, "unsupported_media_type", "Content-Type must be application/json.");
   }
-  const length = Number(req.headers.get("content-length"));
-  if (!Number.isFinite(length) || length > MAX_BODY_BYTES) {
-    throw new HttpError(413, "body_too_large", "Request body is missing a Content-Length or is too large.");
-  }
+  let body: unknown;
   try {
-    const body = await req.json();
-    if (body && typeof body === "object" && !Array.isArray(body)) return body;
-  } catch {}
+    body = JSON.parse(await readText(req, MAX_BODY_BYTES));
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+  }
+  if (body && typeof body === "object" && !Array.isArray(body)) return body as Record<string, unknown>;
   throw new HttpError(400, "invalid_json", "Request body must be a JSON object.");
 }
 
