@@ -39,7 +39,8 @@ export async function hashPassword(password: string): Promise<string> {
 export const isLegacyPasswordHash = (stored: string) => /^\$2[aby]\$/.test(stored);
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  if (isLegacyPasswordHash(stored)) return bcrypt.compare(password, stored);
+  // bcrypt ignores bytes past 72; the legacy app never allowed longer passwords.
+  if (isLegacyPasswordHash(stored)) return Buffer.byteLength(password) <= 72 && bcrypt.compare(password, stored);
   const [scheme, saltB64, hashB64] = stored.split("$");
   if (scheme !== "scrypt" || !saltB64 || !hashB64) return false;
   const expected = Buffer.from(hashB64, "base64");

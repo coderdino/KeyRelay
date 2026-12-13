@@ -43,17 +43,20 @@ describe("legacy vault import", () => {
     const key = randomBytes(32);
     const email = `legacy-${Date.now()}@example.com`;
     const masterKey = `kr_live_${randomBytes(32).toString("base64url")}`;
-    const path = legacyVault(key, email, masterKey, "legacy-password");
+    const path = legacyVault(key, email, masterKey, "legacy-password".padEnd(72, "x"));
 
     expect(await importLegacyVault(path, key.toString("hex"))).toEqual({ accounts: 1, secrets: 1, skipped: [] });
 
     const res = await secret.GET(request("GET", "/api/v1/secrets/OPENAI_API_KEY", { headers: bearer(masterKey) }), params({ name: "OPENAI_API_KEY" }));
     expect(await res.json()).toMatchObject({ value: "sk-legacy", description: "prod key" });
 
-    const ok = await login.POST(request("POST", "/api/auth/login", { body: { email, password: "legacy-password" } }));
+    const padded = await login.POST(request("POST", "/api/auth/login", { body: { email, password: "legacy-password".padEnd(72, "x") + "extra" } }));
+    expect(padded.status).toBe(401);
+
+    const ok = await login.POST(request("POST", "/api/auth/login", { body: { email, password: "legacy-password".padEnd(72, "x") } }));
     expect(ok.status).toBe(200);
     expect((await db.user.findUniqueOrThrow({ where: { email } })).passwordHash).toMatch(/^scrypt\$/);
-    const again = await login.POST(request("POST", "/api/auth/login", { body: { email, password: "legacy-password" } }));
+    const again = await login.POST(request("POST", "/api/auth/login", { body: { email, password: "legacy-password".padEnd(72, "x") } }));
     expect(again.status).toBe(200);
 
     expect(await importLegacyVault(path, key.toString("hex"))).toEqual({ accounts: 0, secrets: 0, skipped: [email] });
