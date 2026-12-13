@@ -1,0 +1,59 @@
+import { db } from "./db";
+import { decryptSecret, encryptSecret } from "./crypto";
+import { HttpError } from "./http";
+
+const aad = (userId: string, name: string) => `${userId}:${name}`;
+
+const metaSelect = { name: true, description: true, createdAt: true, updatedAt: true } as const;
+
+export async function listSecrets(userId: string) {
+  return db.secret.findMany({ where: { userId }, select: metaSelect, orderBy: { name: "asc" } });
+}
+
+export async function getSecretValue(userId: string, name: string) {
+  const secret = await db.secret.findUnique({ where: { userId_name: { userId, name } } });
+  if (!secret) throw new HttpError(404, "not_found", `Secret "${name}" not found.`);
+  return {
+    name: secret.name,
+    value: decryptSecret(secret.ciphertext, aad(userId, name)),
+    description: secret.description,
+    createdAt: secret.createdAt,
+    updatedAt: secret.updatedAt,
+  };
+}
+
+export async function upsertSecret(
+  userId: string,
+  name: string,
+  value: string,
+  description: string | null | undefined,
+) {
+  const ciphertext = encryptSecret(value, aad(userId, name));
+  const existing = await db.secret.findUnique({
+    where: { userId_name: { userId, name } },
+    select: { id: true },
+  });
+  const secret = await db.secret.upsert({
+    where: { userId_name: { userId, name } },
+    create: { userId, name, ciphertext, description: description ?? null },
+    update: { ciphertext, ...(description !== undefined ? { description } : {}) },
+    select: metaSelect,
+  });
+  return { secret, created: !existing };
+}
+
+export async function deleteSecret(userId: string, name: string) {
+  const { count } = await db.secret.deleteMany({ where: { userId, name } });
+  if (count === 0) throw new HttpError(404, "not_found", `Secret "${name}" not found.`);
+}
+
+export async function exportSecrets(userId: string): Promise<Record<string, string>> {
+  const rows = await db.secret.findMany({ where: { userId }, orderBy: { name: "asc" } });
+  return Object.fromEntries(rows.map((r) => [r.name, decryptSecret(r.ciphertext, aad(userId, r.name))]));
+}
+
+export function toDotenv(env: Record<string, string>): string {
+  return Object.entries(env)
+    .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+    .join("\n") + "\n";
+}
