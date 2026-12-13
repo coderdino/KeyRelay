@@ -37,6 +37,10 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
 }
 
 export async function readJson(req: Request): Promise<Record<string, unknown>> {
+  // Requiring application/json forces a CORS preflight, so cross-site forms can't post here.
+  if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    throw new HttpError(415, "unsupported_media_type", "Content-Type must be application/json.");
+  }
   try {
     const body = await req.json();
     if (body && typeof body === "object" && !Array.isArray(body)) return body;
