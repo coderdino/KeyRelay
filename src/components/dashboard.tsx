@@ -126,6 +126,7 @@ function MasterKeyCard({ me, onRotated }: { me: Me; onRotated: () => void }) {
 function SecretsCard({ secrets, onChange }: { secrets: SecretMeta[]; onChange: () => void }) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [showValue, setShowValue] = useState(false);
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -157,8 +158,13 @@ function SecretsCard({ secrets, onChange }: { secrets: SecretMeta[]; onChange: (
           <Input id="secret-name" placeholder="OPENAI_API_KEY" required value={name} onChange={(e) => setName(e.target.value)} className="font-mono" />
         </div>
         <div>
-          <Label htmlFor="secret-value">Value</Label>
-          <Textarea id="secret-value" rows={1} placeholder="sk-… (multiline values like PEM keys are kept)" required value={value} onChange={(e) => setValue(e.target.value)} className="font-mono" autoComplete="off" spellCheck={false} />
+          <div className="flex items-center justify-between">
+            <Label htmlFor="secret-value">Value</Label>
+            <button type="button" onClick={() => setShowValue((s) => !s)} className="text-xs text-zinc-500 hover:text-zinc-300">
+              {showValue ? "Hide" : "Show"}
+            </button>
+          </div>
+          <Textarea id="secret-value" rows={1} placeholder="sk-… (multiline values like PEM keys are kept)" required value={value} onChange={(e) => setValue(e.target.value)} className={`font-mono ${showValue ? "" : "[-webkit-text-security:disc]"}`} autoComplete="off" spellCheck={false} />
         </div>
         <div className="sm:col-span-2 flex gap-3">
           <Input placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
