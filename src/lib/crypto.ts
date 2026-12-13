@@ -7,6 +7,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { promisify } from "node:util";
+import bcrypt from "bcryptjs";
 
 const scryptAsync = promisify(scrypt) as (
   password: string,
@@ -34,7 +35,11 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${salt.toString("base64")}$${hash.toString("base64")}`;
 }
 
+// bcrypt hashes come from accounts imported from the legacy Express app.
+export const isLegacyPasswordHash = (stored: string) => /^\$2[aby]\$/.test(stored);
+
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (isLegacyPasswordHash(stored)) return bcrypt.compare(password, stored);
   const [scheme, saltB64, hashB64] = stored.split("$");
   if (scheme !== "scrypt" || !saltB64 || !hashB64) return false;
   const expected = Buffer.from(hashB64, "base64");

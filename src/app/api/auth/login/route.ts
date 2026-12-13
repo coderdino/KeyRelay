@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { createSession } from "@/lib/auth";
-import { verifyPassword } from "@/lib/crypto";
+import { hashPassword, isLegacyPasswordHash, verifyPassword } from "@/lib/crypto";
 import { clientIp, handle, HttpError, json, readJson } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 import { parseEmail } from "@/lib/validation";
@@ -18,6 +18,9 @@ export const POST = handle(async (req: NextRequest) => {
   const user = await db.user.findUnique({ where: { email } });
   const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, "invalid_credentials", "Incorrect email or password.");
+  if (isLegacyPasswordHash(user.passwordHash)) {
+    await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password) } });
+  }
   const res = json({ email: user.email });
   await createSession(res, user.id);
   return res;

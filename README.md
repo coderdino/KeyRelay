@@ -61,6 +61,17 @@ curl -X POST -H "Authorization: Bearer $KEYRELAY_KEY" -H "Content-Type: applicat
 - **Dashboard sessions** use an HttpOnly, `SameSite=Lax` cookie. Cookie-authenticated writes must also come from the same origin.
 - Rate limiting is in-memory (per instance) and covers signup, login and share reveals.
 
+## Upgrading from the Express version
+
+Earlier builds of KeyRelay (Express + better-sqlite3) kept the vault in `data/keyrelay.sqlite`. Import it once into the new database:
+
+```bash
+npm run db:push
+LEGACY_ENCRYPTION_KEY=<old 64-char hex KEYRELAY_ENCRYPTION_KEY> npm run import:legacy -- data/keyrelay.sqlite
+```
+
+For development installs the old key is read from `data/keyrelay.sqlite.dev-key` automatically. Accounts keep their email, password and `kr_live_…` master key; secrets are re-encrypted with the new `KEYRELAY_ENCRYPTION_KEY`. Accounts already present are skipped, so re-running is safe. Old share links and sessions are not carried over, and Node 22.13+ is required (`node:sqlite`).
+
 ## Development
 
 ```bash
