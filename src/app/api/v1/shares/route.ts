@@ -4,7 +4,7 @@ import { handle, HttpError, json, readJson } from "@/lib/http";
 import { getSecretValue } from "@/lib/secrets";
 import { encryptForShare } from "@/lib/share-crypto";
 import { createShare, listShares } from "@/lib/shares";
-import { parseOptionalText, parseSecretName, parseTtl } from "@/lib/validation";
+import { parseOptionalText, parseSecretName, parseTtl, parseVerifier } from "@/lib/validation";
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const MAX_CIPHERTEXT_CHARS = 100_000;
@@ -19,7 +19,7 @@ export const GET = handle(async (req: NextRequest) => {
 });
 
 // Two modes:
-// - { ciphertext, iv }: already encrypted client-side (dashboard); the server never sees the key.
+// - { ciphertext, iv, verifier }: already encrypted client-side (dashboard); the server never sees the key.
 // - { secret }: share a vault secret by name; the server encrypts it with a fresh key,
 //   returns the full link and forgets the key.
 export const POST = handle(async (req: NextRequest) => {
@@ -52,6 +52,7 @@ export const POST = handle(async (req: NextRequest) => {
       "Provide either `secret` (a vault secret name) or base64url `ciphertext` and a 12-byte `iv`.",
     );
   }
-  const share = await createShare(user.id, { ciphertext, iv, ttlSeconds, label });
+  const verifier = parseVerifier(body.verifier);
+  const share = await createShare(user.id, { ciphertext, iv, verifier, ttlSeconds, label });
   return json({ ...share, url: `${publicOrigin(req)}/s/${share.id}` }, { status: 201 });
 });

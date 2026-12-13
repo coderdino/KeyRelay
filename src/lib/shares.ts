@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { randomToken } from "./crypto";
+import { timingSafeEqual } from "node:crypto";
+import { randomToken, sha256 } from "./crypto";
 import { HttpError } from "./http";
 
 export type ShareStatus = "active" | "viewed" | "expired" | "revoked";
@@ -19,7 +20,7 @@ function statusOf(share: { consumedAt: Date | null; revokedAt: Date | null; expi
 
 export async function createShare(
   userId: string,
-  input: { ciphertext: string; iv: string; ttlSeconds: number; label: string | null },
+  input: { ciphertext: string; iv: string; verifier: string; ttlSeconds: number; label: string | null },
 ) {
   const share = await db.share.create({
     data: {
@@ -28,6 +29,7 @@ export async function createShare(
       label: input.label,
       ciphertext: input.ciphertext,
       iv: input.iv,
+      keyCheck: sha256(input.verifier),
       expiresAt: new Date(Date.now() + input.ttlSeconds * 1000),
     },
   });
@@ -61,13 +63,21 @@ export async function getShareStatus(id: string) {
 
 // Hands out the ciphertext exactly once. The conditional update is the burn:
 // only one concurrent caller can flip consumedAt from null.
-export async function revealShare(id: string) {
+function keyMatches(keyCheck: string | null, verifier: string) {
+  if (keyCheck === null) return true;
+  return timingSafeEqual(Buffer.from(sha256(verifier)), Buffer.from(keyCheck));
+}
+
+export async function revealShare(id: string, verifier: string) {
   assertShareId(id);
   await purgeExpiredShares();
   const now = new Date();
   const share = await db.share.findUnique({ where: { id } });
   if (!share || statusOf(share) !== "active" || !share.ciphertext || !share.iv) {
     throw new HttpError(410, "gone", "This secret has already been viewed, revoked, or has expired.");
+  }
+  if (!keyMatches(share.keyCheck, verifier)) {
+    throw new HttpError(403, "wrong_key", "This link's key is incorrect. The secret was not revealed.");
   }
   const { count } = await db.share.updateMany({
     where: { id, consumedAt: null, revokedAt: null, expiresAt: { gt: now } },

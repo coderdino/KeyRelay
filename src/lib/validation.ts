@@ -50,6 +50,15 @@ export function parseOptionalText(value: unknown, field: string, max: number): s
   return value;
 }
 
+const VERIFIER_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export function parseVerifier(value: unknown): string {
+  if (typeof value !== "string" || !VERIFIER_RE.test(value)) {
+    throw new HttpError(400, "invalid_verifier", "`verifier` must be the base64url SHA-256 key verifier.");
+  }
+  return value;
+}
+
 export function parseTtl(value: unknown): number {
   if (value === undefined || value === null) return DEFAULT_TTL_SECONDS;
   const ttl = Number(value);

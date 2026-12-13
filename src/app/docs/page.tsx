@@ -73,14 +73,16 @@ openai_key = r.json()["value"]`}</Code>
 # 201 { "id": "…", "label": "STRIPE_KEY", "expiresAt": "…", "url": "https://…/s/<id>#<key>" }`}</Code>
       </div>
       <p className="mt-4 text-sm text-zinc-400">
-        Or encrypt client-side so KeyRelay never sees the plaintext: send base64url <code>ciphertext</code> and a 12-byte{" "}
-        <code>iv</code> (AES-256-GCM), plus an optional <code>label</code>. Append <code>#&lt;base64url key&gt;</code> to the
-        returned <code>url</code> yourself. This is what the dashboard does.
+        Or encrypt client-side so KeyRelay never sees the plaintext: send base64url <code>ciphertext</code>, a 12-byte{" "}
+        <code>iv</code> (AES-256-GCM) and a <code>verifier</code>, plus an optional <code>label</code>. The verifier is the
+        base64url SHA-256 of the bytes <code>keyrelay-share-verifier:</code> followed by the raw 32-byte key; the reveal page
+        sends it back, so someone who only sees the link&apos;s path can&apos;t burn it. Append{" "}
+        <code>#&lt;base64url key&gt;</code> to the returned <code>url</code> yourself. This is what the dashboard does.
       </p>
 
       <h2 className="mt-10 text-xl font-semibold">Errors</h2>
       <p className="mt-2 text-sm text-zinc-400">
-        <code>400</code> invalid input · <code>401</code> missing/invalid master key · <code>404</code> not found ·{" "}
+        <code>400</code> invalid input · <code>401</code> missing/invalid master key · <code>403</code> wrong share key · <code>404</code> not found ·{" "}
         <code>409</code> email taken · <code>410</code> share already viewed, revoked or expired · <code>429</code> rate limited.
       </p>
     </main>

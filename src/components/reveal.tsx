@@ -1,8 +1,8 @@
 "use client";
 
 import { use, useEffect, useRef, useState } from "react";
-import { api, timeLeft } from "@/lib/api-client";
-import { decryptShare, type SharePayload } from "@/lib/share-crypto";
+import { api, ApiError, timeLeft } from "@/lib/api-client";
+import { decryptShare, shareVerifier, type SharePayload } from "@/lib/share-crypto";
 import { CopyButton } from "./copy-button";
 import { Button, Card, ErrorText } from "./ui";
 
@@ -47,7 +47,10 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
     setBusy(true);
     setError("");
     try {
-      const payload = await api<SharePayload & { label: string | null }>(`/api/shares/${id}/reveal`, { method: "POST" });
+      const payload = await api<SharePayload & { label: string | null }>(`/api/shares/${id}/reveal`, {
+        method: "POST",
+        body: { verifier: await shareVerifier(key) },
+      });
       let value: string;
       try {
         value = await decryptShare(payload, key);
@@ -57,7 +60,11 @@ export function Reveal({ params }: { params: Promise<{ id: string }> }) {
         return;
       }
       setState({ step: "revealed", label: payload.label, value });
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 400)) {
+        setError("The link's key is wrong or incomplete. The secret was not revealed — check you copied the whole link.");
+        return;
+      }
       setState({ step: "gone" });
     } finally {
       setBusy(false);

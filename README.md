@@ -57,7 +57,7 @@ curl -X POST -H "Authorization: Bearer $KEYRELAY_KEY" -H "Content-Type: applicat
 - **Vault values** are encrypted at rest with AES-256-GCM using `KEYRELAY_ENCRYPTION_KEY`. A fresh IV is used for every write, and each ciphertext is bound to its owner and name through the AAD.
 - **Master keys** are 256-bit random tokens; only their SHA-256 hash is stored. **Passwords** are hashed with scrypt.
 - **Shares** are end-to-end encrypted. Each share is AES-256-GCM encrypted with a one-off key that exists only in the link's `#fragment`, which browsers never send to the server. The dashboard encrypts in the browser, so KeyRelay never sees a decryptable share. When a share is created by vault-secret name through the API, the server encrypts it, returns the link and discards the key.
-- **Burn after reading:** a share is revealed with a `POST` (so link previewers can't burn it). A conditional update guarantees that only one reveal ever succeeds, and the ciphertext is erased at that moment. It is also erased on revoke and on expiry.
+- **Burn after reading:** a share is revealed with a `POST` (so link previewers can't burn it) that carries a verifier derived from the fragment key, so someone who only sees the link's path (for example in proxy logs) can't burn it either. A conditional update guarantees that only one reveal ever succeeds, and the ciphertext is erased at that moment. It is also erased on revoke and on expiry.
 - **Dashboard sessions** use an HttpOnly, `SameSite=Lax` cookie. Cookie-authenticated writes must also come from the same origin.
 - Rate limiting is in-memory (per instance) and covers signup, login and share reveals.
 

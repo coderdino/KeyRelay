@@ -49,6 +49,8 @@ model Share {
   label      String?
   ciphertext String?
   iv         String?
+  // sha256 of the key verifier; null only for shares created before verifiers existed
+  keyCheck   String?
   expiresAt  DateTime
   createdAt  DateTime  @default(now())
   consumedAt DateTime?

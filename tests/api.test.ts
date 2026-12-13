@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { toDotenv } from "@/lib/secrets";
 import { db } from "@/lib/db";
 import { resetRateLimits } from "@/lib/rate-limit";
-import { decryptShare, encryptForShare } from "@/lib/share-crypto";
+import { decryptShare, encryptForShare, shareVerifier } from "@/lib/share-crypto";
 import * as signup from "@/app/api/auth/signup/route";
 import * as login from "@/app/api/auth/login/route";
 import * as logout from "@/app/api/auth/logout/route";
@@ -30,7 +30,8 @@ async function newAccount() {
 const putSecret = (key: string, name: string, value: string) =>
   secret.PUT(request("PUT", `/api/v1/secrets/${name}`, { headers: bearer(key), body: { value } }), params({ name }));
 
-const revealShare = (id: string) => reveal.POST(request("POST", `/api/shares/${id}/reveal`), params({ id }));
+const revealShare = async (id: string, key: string) =>
+  reveal.POST(request("POST", `/api/shares/${id}/reveal`, { body: { verifier: await shareVerifier(key) } }), params({ id }));
 
 beforeAll(async () => {
   await db.$connect();
@@ -191,11 +192,16 @@ describe("ephemeral shares", () => {
     const status = await (await shareStatus.GET(request("GET", `/api/shares/${id}`), params({ id }))).json();
     expect(status.status).toBe("active");
 
-    const first = await revealShare(id);
+    const wrong = await revealShare(id, (await encryptForShare("x")).key);
+    expect(wrong.status).toBe(403);
+    const noProof = await reveal.POST(request("POST", `/api/shares/${id}/reveal`, { body: {} }), params({ id }));
+    expect(noProof.status).toBe(400);
+
+    const first = await revealShare(id, key);
     expect(first.status).toBe(200);
     expect(await decryptShare(await first.json(), key)).toBe("eyJhbGciOi");
 
-    expect((await revealShare(id)).status).toBe(410);
+    expect((await revealShare(id, key)).status).toBe(410);
     const after = await db.share.findUniqueOrThrow({ where: { id } });
     expect(after.ciphertext).toBeNull();
     expect(after.consumedAt).not.toBeNull();
@@ -204,11 +210,10 @@ describe("ephemeral shares", () => {
   it("only one of many concurrent reveals succeeds", async () => {
     const { masterKey } = await newAccount();
     const { key, ...payload } = await encryptForShare("race");
-    void key;
     const { id } = await (
       await shares.POST(request("POST", "/api/v1/shares", { headers: bearer(masterKey), body: payload }))
     ).json();
-    const results = await Promise.all(Array.from({ length: 8 }, () => revealShare(id)));
+    const results = await Promise.all(Array.from({ length: 8 }, () => revealShare(id, key)));
     expect(results.filter((r) => r.status === 200)).toHaveLength(1);
     expect(results.filter((r) => r.status === 410)).toHaveLength(7);
   });
@@ -220,17 +225,17 @@ describe("ephemeral shares", () => {
     expect(res.status).toBe(201);
     const { id, url } = await res.json();
     expect(url).not.toContain("#");
-    expect(await decryptShare(await (await revealShare(id)).json(), key)).toBe("from the browser");
+    expect(await decryptShare(await (await revealShare(id, key)).json(), key)).toBe("from the browser");
   });
 
   it("expired shares cannot be revealed", async () => {
     const { masterKey } = await newAccount();
     await putSecret(masterKey, "TTL_TEST", "x");
-    const { id } = await (
+    const { id, url } = await (
       await shares.POST(request("POST", "/api/v1/shares", { headers: bearer(masterKey), body: { secret: "TTL_TEST" } }))
     ).json();
     await db.share.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
-    expect((await revealShare(id)).status).toBe(410);
+    expect((await revealShare(id, new URL(url).hash.slice(1))).status).toBe(410);
     const list = await (await shares.GET(request("GET", "/api/v1/shares", { headers: bearer(masterKey) }))).json();
     expect(list.shares[0]).toMatchObject({ id, status: "expired" });
     expect((await db.share.findUniqueOrThrow({ where: { id } })).ciphertext).toBeNull();
@@ -240,14 +245,14 @@ describe("ephemeral shares", () => {
     const owner = await newAccount();
     const other = await newAccount();
     await putSecret(owner.masterKey, "REVOKE_ME", "x");
-    const { id } = await (
+    const { id, url } = await (
       await shares.POST(request("POST", "/api/v1/shares", { headers: bearer(owner.masterKey), body: { secret: "REVOKE_ME" } }))
     ).json();
     const denied = await share.DELETE(request("DELETE", `/api/v1/shares/${id}`, { headers: bearer(other.masterKey) }), params({ id }));
     expect(denied.status).toBe(404);
     const ok = await share.DELETE(request("DELETE", `/api/v1/shares/${id}`, { headers: bearer(owner.masterKey) }), params({ id }));
     expect(ok.status).toBe(204);
-    expect((await revealShare(id)).status).toBe(410);
+    expect((await revealShare(id, new URL(url).hash.slice(1))).status).toBe(410);
   });
 
   it("validates TTL and payload", async () => {
@@ -260,6 +265,11 @@ describe("ephemeral shares", () => {
       request("POST", "/api/v1/shares", { headers: bearer(masterKey), body: { ciphertext: "abc", iv: "short" } }),
     );
     expect(badIv.status).toBe(400);
-    expect((await revealShare("nope")).status).toBe(404);
+    expect((await revealShare("nope", (await encryptForShare("x")).key)).status).toBe(404);
+    const { key: _k, verifier: _v, ...noVerifier } = await encryptForShare("x");
+    void _k;
+    void _v;
+    const missing = await shares.POST(request("POST", "/api/v1/shares", { headers: bearer(masterKey), body: noVerifier }));
+    expect(missing.status).toBe(400);
   });
 });

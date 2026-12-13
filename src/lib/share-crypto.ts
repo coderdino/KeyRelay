@@ -9,9 +9,20 @@ async function importKey(raw: Uint8Array<ArrayBuffer>, usage: KeyUsage) {
   return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [usage]);
 }
 
+// Proof of the fragment key for the reveal request: a hash of the key, so the server
+// can refuse reveals from someone who only knows the share URL path.
+export async function shareVerifier(key: string): Promise<string> {
+  const prefix = new TextEncoder().encode("keyrelay-share-verifier:");
+  const raw = fromBase64Url(key);
+  const input = new Uint8Array(prefix.length + raw.length);
+  input.set(prefix);
+  input.set(raw, prefix.length);
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", input)));
+}
+
 export async function encryptForShare(
   plaintext: string,
-): Promise<SharePayload & { key: string }> {
+): Promise<SharePayload & { key: string; verifier: string }> {
   const rawKey = crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await importKey(rawKey, "encrypt");
@@ -20,10 +31,12 @@ export async function encryptForShare(
     key,
     new TextEncoder().encode(plaintext),
   );
+  const encodedKey = toBase64Url(rawKey);
   return {
     ciphertext: toBase64Url(new Uint8Array(ciphertext)),
     iv: toBase64Url(iv),
-    key: toBase64Url(rawKey),
+    key: encodedKey,
+    verifier: await shareVerifier(encodedKey),
   };
 }
 
