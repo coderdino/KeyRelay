@@ -1,132 +1,84 @@
 # KeyRelay
 
-One key for all your secrets — and every secret you share destroys itself.
+**One key for all your secrets — and every secret you share destroys itself.**
 
-KeyRelay is a personal secrets vault backed by SQLite. Store a secret once, fetch it with one master key from your server-side apps, or give a collaborator a one-time link without creating an account for them.
+KeyRelay is a zero-friction personal secrets vault for hackathon teams, students and indie hackers:
 
-## Run locally
+- **One vault, one API.** Store each API key once. Every app you build reads it from the same REST endpoint.
+- **One master key.** Signing up gives you a single `kr_…` bearer key that unlocks your whole vault. Only its SHA-256 hash is stored, and you can rotate it from the dashboard.
+- **Self-destructing shares.** Send a secret to a teammate, collaborator or judge with a link that works **once**, then burns, or expires on a timer (1 minute to 7 days). The recipient doesn't need an account.
 
-Use Node.js 20.19+ (see `.nvmrc`).
+## Quick start
 
-```sh
-npm install
-npm run build
-npm start
+Requires Node.js 22+.
+
+```bash
+cp .env.example .env
+# fill in KEYRELAY_ENCRYPTION_KEY, e.g. with: openssl rand -base64 32
+npm install          # also runs `prisma generate`
+npm run db:push      # creates the SQLite database (prisma/dev.db)
+npm run dev          # http://localhost:3000
 ```
 
-Open <http://localhost:3000>. Create your free vault, copy your master key when it is first displayed, and use **Add secret**. Run `npm run dev` instead for Vite development on the same port. Local runs generate a persistent development key alongside the database and print a warning. Don’t use the local setup for real credentials on a shared host.
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | Prisma SQLite URL, e.g. `file:./dev.db` (relative to `prisma/`). |
+| `KEYRELAY_ENCRYPTION_KEY` | yes | 32 random bytes, base64. Encrypts vault values at rest. **If you lose it, every stored secret is lost.** |
+| `KEYRELAY_PUBLIC_URL` | no | Base URL used in share links. Defaults to the request origin. |
 
-To run behind HTTPS, set `NODE_ENV=production` and a persistent `KEYRELAY_ENCRYPTION_KEY` (generate it with `openssl rand -hex 32`). Keep the key separate from database backups. If you lose the key, you can’t decrypt existing values. See `.env.example` for settings. Set `KEYRELAY_TRUST_PROXY` to the exact number of trusted proxy hops only when those proxies control the forwarding headers.
+## Using the API
 
-## Unified REST API
+Every request sends `Authorization: Bearer <master key>`. The full reference is served at `/docs`.
 
-Create a vault, save the master key when it’s shown, and add a secret (the examples use `STRIPE_KEY`; replace it with your exact, case-sensitive name). Set `KEYRELAY_URL` to your KeyRelay origin, such as `http://localhost:3000`, without a trailing slash. Set `KEYRELAY_KEY` to the same master key in each trusted server or deploy environment. Treat it like a password: don’t put it in frontend code, URLs, or committed files.
+```bash
+# store
+curl -X PUT -H "Authorization: Bearer $KEYRELAY_KEY" -H "Content-Type: application/json" \
+  -d '{"value":"sk-…"}' http://localhost:3000/api/v1/secrets/OPENAI_API_KEY
 
-| Request | Response |
-| --- | --- |
-| `GET /api/v1/secrets` | `{"secrets":[{"name":"STRIPE_KEY","value":"…"}]}` |
-| `GET /api/v1/secrets/:name` | `{"name":"STRIPE_KEY","value":"…"}` |
-| `GET /api/v1/export.env` | Dotenv text (use JSON instead if a value cannot round-trip safely) |
+# read one / read all (JSON or .env)
+curl -H "Authorization: Bearer $KEYRELAY_KEY" http://localhost:3000/api/v1/secrets/OPENAI_API_KEY
+curl -H "Authorization: Bearer $KEYRELAY_KEY" "http://localhost:3000/api/v1/env?format=dotenv"
 
-Each endpoint expects `Authorization: Bearer <master key>`. Responses aren’t cacheable. Errors have a JSON `{"error":"…"}` body:
-
-- `401`: Check that `KEYRELAY_KEY` is set to your current master key and that you’re sending the Bearer header.
-- `404`: Check the secret name (including case) against the vault.
-- `422` (dotenv export only): The response names the secret that cannot round-trip. No partial dotenv file is returned. Use one of the JSON endpoints to retrieve the original values.
-
-After saving a secret, the vault shows copyable examples with its real name and your KeyRelay URL. Set these variables in a trusted shell to try the examples below:
-
-```sh
-export KEYRELAY_URL='http://localhost:3000'
-export KEYRELAY_KEY='paste-your-master-key-here'
+# one-time share link (1 view or 10 minutes)
+curl -X POST -H "Authorization: Bearer $KEYRELAY_KEY" -H "Content-Type: application/json" \
+  -d '{"secret":"OPENAI_API_KEY","ttlSeconds":600}' http://localhost:3000/api/v1/shares
 ```
 
-### cURL
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/secrets` | List names and metadata (no values) |
+| GET / PUT / DELETE | `/api/v1/secrets/:name` | Read, create or update, delete a secret |
+| GET | `/api/v1/env` | All secrets as JSON (`?format=dotenv` for a .env file) |
+| POST / GET | `/api/v1/shares` | Create a one-time share or list your shares |
+| DELETE | `/api/v1/shares/:id` | Revoke an active share |
 
-Use curl 7.76+ so HTTP errors exit nonzero without discarding KeyRelay’s error body.
+## Security model
 
-```sh
-curl --fail-with-body --silent --show-error \
-  -H "Authorization: Bearer ${KEYRELAY_KEY}" \
-  "${KEYRELAY_URL}/api/v1/secrets/STRIPE_KEY"
+- **Vault values** are encrypted at rest with AES-256-GCM using `KEYRELAY_ENCRYPTION_KEY`. A fresh IV is used for every write, and each ciphertext is bound to its owner and name through the AAD.
+- **Master keys** are 256-bit random tokens; only their SHA-256 hash is stored. **Passwords** are hashed with scrypt.
+- **Shares** are end-to-end encrypted. Each share is AES-256-GCM encrypted with a one-off key that exists only in the link's `#fragment`, which browsers never send to the server. The dashboard encrypts in the browser, so KeyRelay never sees a decryptable share. When a share is created by vault-secret name through the API, the server encrypts it, returns the link and discards the key.
+- **Burn after reading:** a share is revealed with a `POST` (so link previewers can't burn it) that carries a verifier derived from the fragment key, so someone who only sees the link's path (for example in proxy logs) can't burn it either. A conditional update guarantees that only one reveal ever succeeds, and the ciphertext is erased at that moment. It is also erased on revoke and on expiry.
+- **Dashboard sessions** use an HttpOnly, `SameSite=Lax` cookie. Cookie-authenticated writes must also come from the same origin.
+- Rate limiting is in-memory (per instance) and covers signup, login and share reveals.
+
+## Upgrading from the Express version
+
+Earlier builds of KeyRelay (Express + better-sqlite3) kept the vault in `data/keyrelay.sqlite`. Import it once into the new database:
+
+```bash
+npm run db:push
+LEGACY_ENCRYPTION_KEY=<old 64-char hex KEYRELAY_ENCRYPTION_KEY> npm run import:legacy -- data/keyrelay.sqlite
 ```
 
-### Node.js
+For development installs the old key is read from `data/keyrelay.sqlite.dev-key` automatically. Accounts keep their email, password and `kr_live_…` master key; secrets are re-encrypted with the new `KEYRELAY_ENCRYPTION_KEY`. Accounts already present are skipped, so re-running is safe. Old share links and sessions are not carried over, and Node 22.13+ is required (`node:sqlite`).
 
-Save this as `fetch.mjs` and run `node fetch.mjs` (Node.js 20.19+) in the same shell:
+## Development
 
-```js
-const response = await fetch(process.env.KEYRELAY_URL + "/api/v1/secrets/STRIPE_KEY", {
-  headers: { Authorization: "Bearer " + process.env.KEYRELAY_KEY },
-});
-if (!response.ok) {
-  const error = await response.json().catch(() => null);
-  throw new Error("KeyRelay HTTP " + response.status + ": " + (error?.error ?? response.statusText));
-}
-const { value } = await response.json();
-console.log(value);
-```
-
-### Python
-
-Python 3, no packages required.
-
-```python
-import json
-import os
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
-
-request = Request(
-    os.environ["KEYRELAY_URL"] + "/api/v1/secrets/STRIPE_KEY",
-    headers={"Authorization": "Bearer " + os.environ["KEYRELAY_KEY"]},
-)
-try:
-    with urlopen(request, timeout=10) as response:
-        value = json.load(response)["value"]
-except HTTPError as error:
-    try:
-        message = json.load(error).get("error", error.reason)
-    except (AttributeError, ValueError):
-        message = error.reason
-    raise SystemExit(f"KeyRelay HTTP {error.code}: {message}") from None
-```
-
-### Shell deploy step: dotenv export
-
-This downloads every secret in the vault. Use a single-secret JSON fetch if the app needs only one value. The example downloads to a private temporary file, starts the app only if the download succeeds, and removes the file when the command exits. Replace `app.mjs` with your entry point; the app reads from `process.env` and does not need to fetch again. Use a dotenv parser such as Node.js 20.19+ (shown here); don’t `source` the file as shell code.
-
-```sh
-(
-  umask 077
-  env_file=$(mktemp) || exit 1
-  trap 'rm -f "$env_file"' EXIT
-  curl --fail --silent --show-error \
-    -H "Authorization: Bearer ${KEYRELAY_KEY}" \
-    "${KEYRELAY_URL}/api/v1/export.env" -o "$env_file" || exit 1
-  node --env-file="$env_file" app.mjs
-)
-```
-
-You can rotate your master key in **API & master key**. The previous key stops working immediately.
-
-## One-time shares
-
-Use the link icon next to a secret and choose a 10-minute, 1-hour, 24-hour, or 7-day expiry. Send the resulting URL privately. Loading the URL does not burn it; pressing **Reveal secret** does. The first successful reveal invalidates the link, even if the recipient fails to save the result. This doesn’t delete the original vault secret or erase copies the recipient already made. Revoke active links in **Share links**; deleting a secret or changing its name or value also revokes its active links.
-
-New links copied from the vault put the token after `#` so chat previews receive only a generic share page. Older `/s/:token` links still work. Send the entire link, including the part after `#`.
-
-For programmatic use, the token (after `#` in a copied link or after `/s/` in a legacy link) scopes access to one secret. `GET /api/public/shares/:token` returns `204` without revealing or consuming an active share. `POST /api/public/shares/:token/reveal` with `Content-Type: application/json` and body `{}` consumes it and returns `{ "name": "...", "value": "..." }`. Both endpoints return `410` with a code of `viewed`, `expired`, or `revoked` for seven days after the link stops working. Unknown links and older inactive links return `404`. Do not log share URLs or tokens.
-
-The free plan includes one vault, 50 secrets, 30 shares per UTC calendar month, and 7 days of access history (the Activity tab shows the latest 100 entries). Quota is used when a link is created. Planned flat-rate Pro features are multiple vaults, unlimited secrets and shares, longer history, and detailed share audits. Pro is not yet available; no payment details are collected.
-
-Secret values are encrypted at rest with AES-256-GCM. Names and notes aren’t encrypted; never use them for secret material. Master keys, session IDs, and share tokens are stored only as hashes. The operator controls the encryption key, so this is not an end-to-end encrypted service.
-
-## Checks
-
-```sh
+```bash
+npm test            # vitest: crypto + API integration tests (uses prisma/test.db)
 npm run lint
 npm run typecheck
-npm test
 npm run build
 ```
+
+Stack: Next.js 16 (App Router, route handlers), React 19, TypeScript, Tailwind CSS 4, Prisma 6 + SQLite, Vitest.
