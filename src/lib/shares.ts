@@ -47,6 +47,7 @@ export async function listShares(userId: string) {
 
 export async function getShareStatus(id: string) {
   assertShareId(id);
+  await purgeExpiredShares();
   const share = await db.share.findUnique({
     where: { id },
     select: { label: true, expiresAt: true, consumedAt: true, revokedAt: true },
@@ -62,6 +63,7 @@ export async function getShareStatus(id: string) {
 // only one concurrent caller can flip consumedAt from null.
 export async function revealShare(id: string) {
   assertShareId(id);
+  await purgeExpiredShares();
   const now = new Date();
   const share = await db.share.findUnique({ where: { id } });
   if (!share || statusOf(share) !== "active" || !share.ciphertext || !share.iv) {
